@@ -155,34 +155,51 @@ function BouncingArrow() {
   );
 }
 
-function FadeInSection({ children, id, className }: { children: React.ReactNode, id: string, className?: string }) {
-  const [isVisible, setVisible] = useState(false);
-  const domRef = useRef<HTMLDivElement>(null);
 
+function ScrollScrubSection({ children, id, className }: { children: React.ReactNode, id: string, className?: string }) {
+  const domRef = useRef<HTMLDivElement>(null);
+  
   useEffect(() => {
-    const observer = new IntersectionObserver(entries => {
-      entries.forEach(entry => {
-        if (entry.isIntersecting) {
-          setVisible(true);
-          observer.unobserve(entry.target);
-        }
-      });
-    });
-    if (domRef.current) observer.observe(domRef.current);
-    return () => observer.disconnect();
+    const handleScroll = () => {
+      if (!domRef.current) return;
+      const rect = domRef.current.getBoundingClientRect();
+      const windowHeight = window.innerHeight;
+      
+      // Calculate progress: 0 when entering bottom, 0.5 at center, 1 when leaving top
+      let progress = (windowHeight - rect.top) / (windowHeight + rect.height);
+      progress = Math.max(0, Math.min(1, progress));
+      
+      // Map progress to an animation state (0 to 1 to 0)
+      // 0.2 to 0.8 is the "fully visible" zone
+      let visualState = 0;
+      if (progress > 0.15 && progress < 0.85) {
+        visualState = 1;
+      } else if (progress <= 0.15) {
+        visualState = progress / 0.15; // fade in from bottom
+      } else if (progress >= 0.85) {
+        visualState = 1 - ((progress - 0.85) / 0.15); // fade out to top
+      }
+      
+      domRef.current.style.setProperty('--scrub', visualState.toString());
+    };
+    
+    window.addEventListener('scroll', handleScroll, { passive: true });
+    handleScroll(); // init
+    return () => window.removeEventListener('scroll', handleScroll);
   }, []);
 
   return (
     <div
       id={id}
-      className={`${className || ''} ${isVisible ? 'hero-blur-in' : 'opacity-0'}`}
+      className={`${className || ''} scroll-scrub-section`}
       ref={domRef}
-      style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center' }}
+      style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center', padding: '100px 20px' }}
     >
       {children}
     </div>
   );
 }
+
 
 export default function App() {
   const [view, setView] = useState('chat');
@@ -236,9 +253,9 @@ export default function App() {
       </nav>
       <div className="snap-container">
         <div id="hero" className="section ed-section snap-section" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center' }}>
-          <p className="ed-eyebrow hero-blur-in">HYSA Code v1.0.0</p>
-          <h1 className="ed-heading hero-blur-in-delay-1">An AI coding<br />assistant that<br />edits your files.</h1>
-          <p className="ed-body hero-blur-in-delay-2" style={{ marginTop: '1rem' }}>Chat with your codebase from the terminal or browser. HYSA reads files, proposes changes, and writes edits -- all with your approval.</p>
+          <p className="ed-eyebrow hero-blur-in">HYSA NEURAL CORE v1.0.0</p>
+          <h1 className="ed-heading hero-blur-in-delay-1">Autonomous<br />Context-Aware<br />Architect.</h1>
+          <p className="ed-body hero-blur-in-delay-2" style={{ marginTop: '1rem' }}>Initiate a neural link with your entire codebase. HYSA operates directly<br />on your files, executing intelligent refactors at superhuman speed.</p>
           <div className="ed-separator hero-blur-in-delay-2" />
           <div className="ed-cta-row hero-blur-in-delay-3">
             <button className="ed-cta" onClick={navigateToChat}>Launch Chat</button>
@@ -246,8 +263,8 @@ export default function App() {
           </div>
         </div>
         <BouncingArrow />
-        <FadeInSection id="workflow" className="section ed-section snap-section">
-          <p className="ed-eyebrow">Workflow</p>
+        <ScrollScrubSection id="workflow" className="section ed-section snap-section">
+          <p className="ed-eyebrow">SYNAPSE WORKFLOW</p>
           <h2 className="ed-heading ed-heading-wide">A workflow built for<br />real project work.</h2>
           <div className="ed-workflow">
             {WORKFLOW.map(step => (
@@ -257,10 +274,10 @@ export default function App() {
               </div>
             ))}
           </div>
-        </FadeInSection>
+        </ScrollScrubSection>
         <BouncingArrow />
-        <FadeInSection id="features" className="section ed-section snap-section">
-          <p className="ed-eyebrow">Features</p>
+        <ScrollScrubSection id="features" className="section ed-section snap-section">
+          <p className="ed-eyebrow">QUANTUM FEATURES</p>
           <h2 className="ed-heading ed-heading-wide">Everything you need<br />for AI-assisted<br />development.</h2>
           <div className="ed-feature-grid">
             {FEATURES.map((f, i) => (
@@ -270,9 +287,9 @@ export default function App() {
               </div>
             ))}
           </div>
-        </FadeInSection>
+        </ScrollScrubSection>
         <BouncingArrow />
-        <FadeInSection id="cli" className="section ed-section snap-section">
+        <ScrollScrubSection id="cli" className="section ed-section snap-section">
           <p className="ed-eyebrow">CLI</p>
           <h2 className="ed-heading ed-heading-wide">Terminal-first<br />when you need it.</h2>
           <div className="ed-command-list">
@@ -283,13 +300,13 @@ export default function App() {
               </div>
             ))}
           </div>
-        </FadeInSection>
+        </ScrollScrubSection>
         <BouncingArrow />
-        <FadeInSection id="install" className="section ed-section snap-section">
+        <ScrollScrubSection id="install" className="section ed-section snap-section">
           <p className="ed-eyebrow">Install</p>
           <h2 className="ed-heading ed-heading-wide">Get started in<br />one command.</h2>
           <InstallBlock />
-        </FadeInSection>
+        </ScrollScrubSection>
       </div>
       <footer className="ed-footer" style={{ borderTop: '1px solid #E0E0E0' }}>
         <p>HYSA Code -- open-source AI coding assistant &middot; MIT licensed</p>
@@ -473,7 +490,7 @@ function ChatView({ onBack, theme, toggleTheme }) {
         }
       }
     } catch (err: any) {
-      setMessages(prev => prev.map(m => m.id === assistantId ? { ...m, content: 'Error connecting to AI service. ' + err.message } : m));
+      setMessages(prev => prev.map(m => m.id === assistantId ? { ...m, content: 'CRITICAL FAILURE: Neural link severed. Error connecting to AI service.' } : m));
     } finally {
       setIsTyping(false);
     }
