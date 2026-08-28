@@ -52,27 +52,36 @@ export default function LandingPage() {
   useEffect(() => {
     const el = rootRef.current;
     if (!el) return;
+    const sections = Array.from(el.querySelectorAll('.lp-section')) as HTMLElement[];
     const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const sections = el.querySelectorAll('.lp-section');
     if (prefersReduced) {
-      sections.forEach(s => s.classList.add('is-visible'));
+      sections.forEach(s => {
+        s.style.opacity = '1';
+        s.style.filter = 'blur(0px)';
+        s.style.transform = 'translateY(0)';
+      });
       return;
     }
-    const observer = new IntersectionObserver((entries) => {
-    entries.forEach(entry => {
-        if (entry.isIntersecting) {
-            // Element entered screen: show it and remove blur
-            entry.target.classList.add('is-visible');
-            entry.target.classList.remove('is-hidden');
-        } else {
-            // Element left screen: hide it and apply blur again (FOR SCROLL UP/DOWN)
-            entry.target.classList.add('is-hidden');
-            entry.target.classList.remove('is-visible');
-        }
-    });
-}, { threshold: 0.1 }); // Trigger slightly before it fully appears
-      sections.forEach(s => observer.observe(s));
-      return () => observer.disconnect();
+
+    const handleScroll = () => {
+      const windowHeight = window.innerHeight;
+      sections.forEach(s => {
+        const rect = s.getBoundingClientRect();
+        let progress = (windowHeight - rect.top) / (windowHeight * 0.6);
+        progress = Math.max(0, Math.min(1, progress));
+        
+        s.style.opacity = progress.toString();
+        const blurValue = Math.max(0, 16 - (progress * 16));
+        s.style.filter = `blur(${blurValue}px)`;
+        const yValue = Math.max(0, 20 - (progress * 20));
+        s.style.transform = `translateY(${yValue}px)`;
+      });
+    };
+
+    window.addEventListener('scroll', handleScroll, { passive: true });
+    handleScroll();
+    
+    return () => window.removeEventListener('scroll', handleScroll);
   }, []);
 
   const [rememberKey, setRememberKey] = React.useState(() => {

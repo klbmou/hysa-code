@@ -474,16 +474,16 @@ function ChatView({ onBack, theme, toggleTheme }) {
           try {
             const data = JSON.parse(part.slice(6));
             if (data.type === 'token') {
-              if (accumulated.trim() === '< >' || accumulated.trim() === '<>') continue;
-              accumulated += data.text;
-              setMessages(prev => prev.map(m => m.id === assistantId ? { ...m, content: accumulated } : m));
-            }
-            if (data.type === 'done') {
-              const finalContent = data.fullText || accumulated;
-              if (finalContent.trim() === '< >' || finalContent.trim() === '<>') { setMessages(prev => prev.filter(m => m.id !== assistantId)); continue; }
-              setMessages(prev => prev.map(m => m.id === assistantId ? { ...m, content: data.fullText || accumulated } : m));
-            }
-          } catch {}
+                accumulated += data.text;
+                accumulated = accumulated.replace(/<[^>]+>/g, '');
+                setMessages(prev => prev.map(m => m.id === assistantId ? { ...m, content: accumulated } : m));
+              }
+              if (data.type === 'done') {
+                let finalContent = data.fullText || accumulated;
+                finalContent = finalContent.replace(/<[^>]+>/g, '');
+                setMessages(prev => prev.map(m => m.id === assistantId ? { ...m, content: finalContent } : m));
+              }
+            } catch {}
         }
       }
     } catch (err: any) {

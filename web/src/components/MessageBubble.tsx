@@ -361,9 +361,8 @@ function AttachmentCard({ attachment }: { attachment: Attachment }) {
 
 export default function MessageBubble({ kind, content, attachments, onCopy, sourceFiles, streaming, className, sources }: MessageBubbleProps) {
 
-// SURGICAL GUARD: Do not render if the content is the ghost artifact
-const textContent = typeof content === 'string' ? content.trim() : '';
-if (textContent === '< >' || textContent === '<>' || textContent === '&lt; &gt;' || textContent.includes('&lt;&gt;')) {
+const textContent = typeof content === 'string' ? content.replace(/<[^>]+>/g, '').trim() : '';
+if (!textContent) {
     return null; 
 }
 
