@@ -299,7 +299,18 @@ export default function App() {
 }
 
 function ChatView({ onBack, theme, toggleTheme }) {
-  const [messages, setMessages] = useState([makeInitMessage(true)]);
+  const [messages, setRawMessages] = useState([makeInitMessage(true)]);
+  const setMessages = useCallback((updater: any) => {
+    setRawMessages((prev: any) => {
+      const next = typeof updater === 'function' ? updater(prev) : updater;
+      return next.filter((msg: any) => {
+        if (!msg || typeof msg.content !== 'string') return true;
+        const c = msg.content.trim();
+        if (c === '< >' || c === '<>' || c === '&lt; &gt;' || c === '&lt;&gt;') return false;
+        return true;
+      });
+    });
+  }, []);
   const [input, setInput] = useState('');
   const [isTyping, setIsTyping] = useState(false);
   const [attachedFiles, setAttachedFiles] = useState([]);
@@ -463,10 +474,13 @@ function ChatView({ onBack, theme, toggleTheme }) {
           try {
             const data = JSON.parse(part.slice(6));
             if (data.type === 'token') {
+              if (accumulated.trim() === '< >' || accumulated.trim() === '<>') continue;
               accumulated += data.text;
               setMessages(prev => prev.map(m => m.id === assistantId ? { ...m, content: accumulated } : m));
             }
             if (data.type === 'done') {
+              const finalContent = data.fullText || accumulated;
+              if (finalContent.trim() === '< >' || finalContent.trim() === '<>') { setMessages(prev => prev.filter(m => m.id !== assistantId)); continue; }
               setMessages(prev => prev.map(m => m.id === assistantId ? { ...m, content: data.fullText || accumulated } : m));
             }
           } catch {}
@@ -557,7 +571,7 @@ function ChatView({ onBack, theme, toggleTheme }) {
         </header>
 
         <div className="chat-messages">
-          {messages.map(msg => {
+          {messages.filter(msg => msg && (msg.content === '' || (typeof msg.content === 'string' && msg.content.trim() !== '< >' && msg.content.trim() !== '<>' && msg.content.trim() !== '&lt; &gt;' && msg.content.trim() !== '&lt;&gt;'))).map(msg => {
             if (msg.typewriter && msg.role === 'assistant') {
               return (
                 <div key={msg.id} className="msg-row assistant chat-message-fade-in">
