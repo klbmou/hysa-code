@@ -1070,7 +1070,7 @@ async function printFallbackStatus(config: HysaConfig | null): Promise<void> {
   console.log();
 }
 
-async function chatLoop(initialConfig: HysaConfig, initialYolo = false, debugTiming = false): Promise<void> {
+async function chatLoop(initialConfig: HysaConfig, initialYolo = false, debugTiming = false, initialAttachedFiles: string[] = [], useMemory = true): Promise<void> {
   let config = initialConfig;
   let yoloMode = initialYolo;
   let client: AIClient;
@@ -1112,7 +1112,22 @@ async function chatLoop(initialConfig: HysaConfig, initialYolo = false, debugTim
     }
   }
 
-  const messages: Message[] = [];
+  let messages: Message[] = [];
+  
+  if (initialAttachedFiles && initialAttachedFiles.length > 0) {
+    let contextStr = "Here are the files attached to this session:\n\n";
+    for (const f of initialAttachedFiles) {
+      try {
+        const content = require('fs').readFileSync(f, 'utf-8');
+        contextStr += `--- ${f} ---\n${content}\n\n`;
+        console.log(pc.cyan(`Attached file: ${f}`));
+      } catch (e) {
+        console.log(pc.yellow(`Warning: Could not read attached file ${f}`));
+      }
+    }
+    messages.push({ role: 'user', content: contextStr });
+    messages.push({ role: 'assistant', content: 'I have read the attached files. How can I help you with them?' });
+  }
   let previousUserMessage: string | null = null;
   const tokenEstimate = estimateTokens(projectInfo.tree) + estimateTokens(readmeContent);
 
@@ -3007,8 +3022,11 @@ export async function start(): Promise<void> {
     .description('Start an interactive chat with the AI')
     .option('-y, --yolo', 'Enable YOLO mode (auto-apply edits, skip confirmations for safe commands)')
     .option('-p, --provider <name>', 'Provider to use (overrides config)')
+    .option('-m, --model <name>', 'Model to use (overrides config)')
+    .option('-a, --attach <files...>', 'Attach files to the context')
+    .option('--no-memory', 'Disable reading history/memory')
     .option('--debug-timing', 'Show detailed timing breakdown for each request')
-    .action(async (opts: { yolo?: boolean; provider?: string; debugTiming?: boolean }) => {
+    .action(async (opts: { yolo?: boolean; provider?: string; model?: string; attach?: string[]; memory?: boolean; debugTiming?: boolean }) => {
       let config = getSettings();
       if (opts.provider) {
         const provider = opts.provider as ProviderType;
@@ -3019,7 +3037,7 @@ export async function start(): Promise<void> {
           ollamaBaseUrl: 'http://localhost:11434',
         };
         config.currentProvider = provider;
-        config.currentModel = PROVIDER_DEFAULTS[provider]?.model || config.currentModel;
+        config.currentModel = opts.model || PROVIDER_DEFAULTS[provider]?.model || config.currentModel;
         if (provider === 'openai_router') {
           if (process.env.HYSA_OPENAI_ROUTER_BASE_URL) config.openaiRouterBaseUrl = process.env.HYSA_OPENAI_ROUTER_BASE_URL.replace(/\/+$/, '');
           if (process.env.HYSA_OPENAI_ROUTER_MODEL) { config.currentModel = process.env.HYSA_OPENAI_ROUTER_MODEL; config.openaiRouterModel = process.env.HYSA_OPENAI_ROUTER_MODEL; }
@@ -3057,7 +3075,10 @@ export async function start(): Promise<void> {
       }
       const yolo = opts.yolo ?? getYolo();
       const debugTiming = opts.debugTiming ?? false;
-      await chatLoop(config, yolo, debugTiming);
+      const attachedFiles = opts.attach || [];
+      if (opts.model && !opts.provider) { config.currentModel = opts.model; }
+      const useMemory = opts.memory !== false;
+      await chatLoop(config, yolo, debugTiming, attachedFiles, useMemory);
     });
 
   program

@@ -1,6 +1,6 @@
 {
   "name": "hysa-code",
-  "version": "1.1.0",
+  "version": "2.0.0",
   "description": "Open-source AI coding assistant CLI - multiple providers including free cloud and local models",
   "type": "module",
   "license": "MIT",
