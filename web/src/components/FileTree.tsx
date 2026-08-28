@@ -1,88 +1,77 @@
-import React, { useState } from 'react';
+import React from 'react';
+import { FileItem, EXT_COLORS, EXT_LABELS, formatSize } from '../utils/fileHelpers';
 
 interface FileTreeProps {
-  files: string[];
-  fileCount: number;
-  selectedFile: string | null;
-  onSelect: (path: string) => void;
-  collapsed: boolean;
-  onClose: () => void;
+  files: FileItem[];
+  selectedId: string | null;
+  onSelect: (id: string) => void;
+  onRemove: (id: string) => void;
+  onUploadClick: () => void;
 }
 
-function getExtBadge(name: string): { label: string; cls: string } {
-  const ext = name.split('.').pop()?.toLowerCase() || '';
-  const map: Record<string, { label: string; cls: string }> = {
-    ts: { label: 'TS', cls: 'ext-ts' },
-    tsx: { label: 'TSX', cls: 'ext-tsx' },
-    js: { label: 'JS', cls: 'ext-js' },
-    jsx: { label: 'JSX', cls: 'ext-jsx' },
-    json: { label: 'JSON', cls: 'ext-json' },
-    md: { label: 'MD', cls: 'ext-md' },
-    css: { label: 'CSS', cls: 'ext-css' },
-    html: { label: 'HTML', cls: 'ext-html' },
-    py: { label: 'PY', cls: 'ext-py' },
-    rs: { label: 'RS', cls: 'ext-rs' },
-    go: { label: 'GO', cls: 'ext-go' },
-    java: { label: 'JAVA', cls: 'ext-java' },
-    c: { label: 'C', cls: 'ext-c' },
-    cpp: { label: 'CPP', cls: 'ext-cpp' },
-    yaml: { label: 'YAML', cls: 'ext-yaml' },
-    yml: { label: 'YML', cls: 'ext-yaml' },
-    toml: { label: 'TOML', cls: 'ext-toml' },
-    sh: { label: 'SH', cls: 'ext-sh' },
-    bash: { label: 'BASH', cls: 'ext-sh' },
-    sql: { label: 'SQL', cls: 'ext-sql' },
-    lock: { label: 'LOCK', cls: 'ext-lock' },
+export function FileTree({ files, selectedId, onSelect, onRemove, onUploadClick }: FileTreeProps) {
+  const statusDotClass = (f: FileItem) => {
+    if (f.status === 'too_large') return 'too-large';
+    if (f.status === 'coming_soon') return 'coming-soon';
+    return 'ready';
   };
-  return map[ext] || { label: 'FILE', cls: 'ext-file' };
-}
 
-export default function FileTree({ files, fileCount, selectedFile, onSelect, collapsed, onClose }: FileTreeProps) {
-  const [search, setSearch] = useState('');
-
-  const filtered = search
-    ? files.filter(f => f.toLowerCase().includes(search.toLowerCase()))
-    : files;
+  const statusLabel = (f: FileItem) => {
+    if (f.status === 'too_large') return 'Too large';
+    if (f.status === 'coming_soon') return 'Coming soon';
+    return 'Ready';
+  };
 
   return (
-    <div className={`sidebar ${collapsed ? 'collapsed' : ''}`}>
-      <div className="sidebar-header">
-        <span className="sidebar-title">Files ({fileCount})</span>
-        <button className="sidebar-close" onClick={onClose}>x</button>
+    <aside className="fp-sidebar">
+      <div className="fp-sidebar-header">
+        <div className="fp-sidebar-title">Files</div>
+        <button className="fp-add-btn" onClick={onUploadClick} title="Add file">
+          + Add file
+        </button>
       </div>
-      <div className="sidebar-search">
-        <input
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search files..."
-        />
-      </div>
-      <div className="sidebar-files">
-        {filtered.map((f) => {
-          const badge = getExtBadge(f);
-          return (
+      {files.length > 0 ? (
+        <div className="fp-file-list">
+          {files.map(item => (
             <div
-              key={f}
-              className={`file-item ${selectedFile === f ? 'active' : ''}`}
-              onClick={() => onSelect(f)}
+              key={item.id}
+              className={p-file-item + (item.id === selectedId ? ' active' : '')}
+              onClick={() => onSelect(item.id)}
             >
-              <span className={`file-ext-badge ${badge.cls}`}>{badge.label}</span>
-              <span className="file-item-name">{f}</span>
+              <div className="fp-file-item-left">
+                <span className="fp-file-ext" style={{ color: EXT_COLORS[item.ext] || 'var(--text-dim)' }}>
+                  {EXT_LABELS[item.ext] || '?'}
+                </span>
+              </div>
+              <div className="fp-file-item-body">
+                <div className="fp-file-item-name">{item.name}</div>
+                <div className="fp-file-item-meta">
+                  <span className={p-status-dot  + statusDotClass(item)} />
+                  {formatSize(item.size)} • {statusLabel(item)}
+                </div>
+              </div>
+              <button
+                className="fp-file-remove"
+                onClick={(e) => { e.stopPropagation(); onRemove(item.id); }}
+                title="Remove file"
+              >
+                ×
+              </button>
             </div>
-          );
-        })}
-        {filtered.length === 0 && !search && (
-          <div className="file-item" style={{ color: '#5c5c74', cursor: 'default', fontSize: '12px' }}>
-            No project files found
+          ))}
+        </div>
+      ) : (
+        <div className="fp-sidebar-empty">
+          <div className="fp-sidebar-empty-icon">+</div>
+          <div className="fp-sidebar-empty-text">No files yet</div>
+          <button className="fp-add-btn fp-add-btn-inline" onClick={onUploadClick}>
+            + Add file
+          </button>
+          <div className="fp-sidebar-empty-hint">
+            Drop files anywhere<br />or click Add file
           </div>
-        )}
-        {filtered.length === 0 && search && (
-          <div className="file-item" style={{ color: '#5c5c74', cursor: 'default', fontSize: '12px' }}>
-            No files match &quot;{search}&quot;
-          </div>
-        )}
-      </div>
-      <div className="sidebar-footer">{fileCount} total files</div>
-    </div>
+        </div>
+      )}
+    </aside>
   );
 }

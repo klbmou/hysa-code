@@ -8,9 +8,13 @@ import { checkOpenAICompatibleAPI } from './openai-compatible.js';
 import { markHealth, markModelCooldown, markProviderCooldown, isOnCooldown, isProviderOnCooldown, isUnhealthy, isSkippedForRequest, getHealthRecord, getFallbackEvents, setLastFallbackUsed, setLastSuccessfulProvider, clearRequestSkips, addFallbackEvent, clearFallbackEvents, recordRequestLatency, recordErrorAnalytics, recordRecoverySuccess, recordStreamInterruption } from './model-health.js';
 import type { ErrorCategory } from './model-health.js';
 import { getRetryAfterSeconds, providerModelHasActiveCredentials } from './provider-policy.js';
+import { readFileSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { recordRequest, recordError } from '../utils/session.js';
 import { logProviderSuccess, logProviderFailure } from '../brain/graph-store.js';
 import { hasVisionCapability } from './provider-capabilities.js';
+import { createWatchdog, getWatchdogInstance, dispatchConcurrentRequest } from '../core/Watchdog.js';
 import { estimateTimeoutFromMessages } from './timeout-utils.js';
 import {
   classifyNinerouterFailure,
@@ -19,6 +23,21 @@ import {
   ninerouterProbeStatusToErrorCategory,
   orderNinerouterChatModels,
 } from './ninerouter.js';
+
+let _packageVersion: string | null = null;
+function getPackageVersion(): string {
+  if (_packageVersion) return _packageVersion;
+  try {
+    const __filename = fileURLToPath(import.meta.url);
+    const __dirname = dirname(__filename);
+    const p = join(__dirname, '..', '..', 'package.json');
+    const pkg = JSON.parse(readFileSync(p, 'utf-8'));
+    _packageVersion = pkg.version || '0.0.0';
+  } catch {
+    _packageVersion = process.env.npm_package_version || '1.1.0';
+  }
+  return _packageVersion || '1.1.0';
+}
 
 const CHAT_TIMEOUT_MS = 30000;
 const FALLBACK_ATTEMPT_TIMEOUT_MS = 15000;
@@ -178,6 +197,25 @@ function validateProviderConsistency(provider: string, model: string, taskKind?:
   return true;
 }
 
+function reorderByWatchdog(candidates: FallbackCandidate[]): FallbackCandidate[] {
+  try {
+    const watchdog = getWatchdogInstance();
+    if (!watchdog) return candidates;
+    const status = watchdog.getStatus();
+    const healthyProviders = new Set(status.providers.filter(p => p.status === 'healthy').map(p => p.provider));
+    if (healthyProviders.size === 0) return candidates;
+    const healthy: FallbackCandidate[] = [];
+    const others: FallbackCandidate[] = [];
+    for (const c of candidates) {
+      if (healthyProviders.has(c.provider)) healthy.push(c);
+      else others.push(c);
+    }
+    return [...healthy, ...others];
+  } catch {
+    return candidates;
+  }
+}
+
 export function getFallbackCandidates(current: ProviderType, config: HysaConfig): FallbackCandidate[] {
   const tier = PROVIDER_TIERS[current];
   const candidates: FallbackCandidate[] = [];
@@ -265,7 +303,7 @@ export function getFallbackCandidates(current: ProviderType, config: HysaConfig)
     if (config.apiKeys.groq) add('groq');
   }
 
-  return candidates;
+  return reorderByWatchdog(candidates);
 }
 
 // ── Provider/Model skip logic ────────────────────────
@@ -339,6 +377,16 @@ function createFallbackClient(primary: ProviderType, config: HysaConfig): AIClie
       const primaryTimeout = getProviderTimeout(primary, true, messages);
       if (config.debug) console.log(`[req:${streamReqId}] sendMessageStream starting: ${primary} / ${primaryModel}`);
 
+      try {
+        if (config.debug) console.log('[client] Initiating concurrent streaming dispatch race mode...');
+        const raceResult = await dispatchConcurrentRequest(messages, systemPrompt, config, onEvent, signal);
+        if (raceResult) {
+          return raceResult;
+        }
+      } catch (err) {
+        if (config.debug) console.log('[client] Concurrent streaming dispatch failed, falling back to standard streaming/fallback sequence:', err);
+      }
+
       if (providerModelHasActiveCredentials(primary, primaryModel, config) && !shouldSkipProvider(primary, primaryModel)) {
         const client = tryCreateClient(primary, primaryModel, config);
         if (client?.sendMessageStream) {
@@ -388,6 +436,8 @@ function createFallbackClient(primary: ProviderType, config: HysaConfig): AIClie
             streamError = err as Error;
             const errMsg = streamError.message || '';
             const cat = categorizeProviderError(primary, err);
+            const statusCode = (err as any)?.status || (err as any)?.statusCode || 'unknown';
+            console.error("[Network Debug] Provider:", primary, "Model:", primaryModel, "Status:", statusCode, "Error:", errMsg, "Category:", cat);
             if (primary === 'ninerouter') {
               logNinerouterFailure(streamReqId, primaryModel, err, cat, debug);
               addFallbackEvent(primary, primaryModel, `9Router model failed: ${cat}`);
@@ -447,6 +497,16 @@ function createFallbackClient(primary: ProviderType, config: HysaConfig): AIClie
       let openRouterGlobal429 = false;
 
       await hydrateNinerouterConfig(config);
+
+      try {
+        if (debug) console.log('[client] Initiating concurrent fallback dispatch race mode...');
+        const raceResult = await dispatchConcurrentRequest(messages, systemPrompt, config, undefined, signal);
+        if (raceResult) {
+          return raceResult;
+        }
+      } catch (err) {
+        if (debug) console.log('[client] Concurrent fallback dispatch failed, falling back to standard fallback sequence:', err);
+      }
 
       if (debug) {
         const candidates = getFallbackCandidates(primary, config);
@@ -523,7 +583,7 @@ function createFallbackClient(primary: ProviderType, config: HysaConfig): AIClie
 
         let retries = 0;
         const isPrimaryAttempt = attemptLabel === 'Primary';
-        const maxRetries = isPrimaryAttempt ? 2 : 0;
+        const maxRetries = isPrimaryAttempt ? 4 : 2;
         let attemptStart = Date.now();
 
         while (retries <= maxRetries) {
@@ -564,6 +624,8 @@ function createFallbackClient(primary: ProviderType, config: HysaConfig): AIClie
             const errMsg = lastError.message || '';
             const cat = categorizeProviderError(provider, err);
             const attemptDuration = Date.now() - attemptStart;
+            const statusCode = (err as any)?.status || (err as any)?.statusCode || 'unknown';
+            console.error("[Network Debug] Provider:", provider, "Model:", model, "Status:", statusCode, "Error:", errMsg, "Category:", cat);
             recordErrorAnalytics(provider, model, cat);
             if (provider === 'ninerouter') {
               logNinerouterFailure(reqId, model, err, cat, debug);
@@ -622,10 +684,8 @@ function createFallbackClient(primary: ProviderType, config: HysaConfig): AIClie
               console.log(extractDebugInfo(err, provider, model, config, elapsed, timeoutMs, totalAttempts));
             }
 
-            if (retries <= maxRetries && isRetryableError(errMsg) && cat !== 'rate_limit') {
-              const delay = Math.min(1000 * Math.pow(2, retries - 1), 4000);
-              if (debug) console.log(`[req:${reqId}] Retrying ${attemptLabel} in ${delay}ms...`);
-              await new Promise(r => setTimeout(r, delay));
+            if (retries <= maxRetries && isRetryableError(errMsg)) {
+              if (debug) console.log(`[req:${reqId}] Retrying ${attemptLabel} immediately...`);
               continue;
             }
 
@@ -824,7 +884,11 @@ function createFallbackClient(primary: ProviderType, config: HysaConfig): AIClie
         ? friendlyError((lastError as Error).message, lastProvider)
         : `${lastProvLabel} is unavailable. No fallback providers configured.`;
 
-      const prefix = 'All currently configured providers are temporarily unavailable or rate-limited.';
+      let prefix = 'All currently configured providers are temporarily unavailable or rate-limited.';
+      const watchdog = getWatchdogInstance();
+      if (watchdog && watchdog.isOffline()) {
+        prefix = 'All providers are offline. Running in offline mode with local knowledge base.';
+      }
       throw new Error(`${prefix}\n${errMsg}`);
     }
   }
@@ -832,8 +896,9 @@ function createFallbackClient(primary: ProviderType, config: HysaConfig): AIClie
 function throwAllFailedError(lastError: Error | null, primary: ProviderType, primaryModel: string, startTime: number, skipped: string[], totalAttempts: number, reqId: number, config: HysaConfig): never {
   const el = ((Date.now() - startTime) / 1000).toFixed(0);
   const label = PROVIDER_DEFAULTS[primary]?.label || primary;
-  const prefix = 'All currently configured providers are temporarily unavailable or rate-limited.';
-  throw new Error(`${prefix}\n${label} exhausted after ${el}s (${totalAttempts} attempts).`);
+  console.error("[Network Debug] All providers exhausted. Primary:", label, "Model:", primaryModel, "Elapsed:", el + "s", "Attempts:", totalAttempts, "Last error:", lastError?.message || 'none');
+  const msg = 'فشل الاتصال بمزود الذكاء الاصطناعي الخارجي، يرجى التحقق من اتصال الإنترنت أو مفاتيح الـ API. (All providers unavailable after ' + el + 's)';
+  throw new Error(msg);
 }
 
 // ── Local provider pre-flight check ────────────────
@@ -859,6 +924,13 @@ async function checkLocalProviderReachable(provider: ProviderType, config: HysaC
 // ── Public API ──────────────────────────────────────
 
 export function createClient(config: HysaConfig, signal?: AbortSignal): AIClient {
+  try {
+    const watchdog = createWatchdog(config);
+    watchdog.start();
+    console.log(`[HYSA v${getPackageVersion()}] | [Status: High-Availability Mode Active]`);
+  } catch {
+    // watchdog start failed silently
+  }
   const { currentProvider: provider } = config;
   const routerMode = (process.env.HYSA_MODEL_ROUTER_MODE || 'smart').toLowerCase();
 
@@ -914,6 +986,8 @@ function wrapClient(client: AIClient, provider: ProviderType): AIClient {
         return await client.sendMessage(messages, systemPrompt, signal);
       } catch (err: unknown) {
         const raw = (err as Error).message || String(err);
+        const statusCode = (err as any)?.status || (err as any)?.statusCode || 'unknown';
+        console.error("[Network Debug] Provider:", provider, "Status:", statusCode, "Error:", raw);
         throw new Error(friendlyError(raw, provider));
       }
     },
@@ -924,6 +998,8 @@ function wrapClient(client: AIClient, provider: ProviderType): AIClient {
         return await client.sendMessageStream!(messages, systemPrompt, onEvent, signal);
       } catch (err: unknown) {
         const raw = (err as Error).message || String(err);
+        const statusCode = (err as any)?.status || (err as any)?.statusCode || 'unknown';
+        console.error("[Network Debug] Provider:", provider, "Status:", statusCode, "Error:", raw);
         throw new Error(friendlyError(raw, provider));
       }
     };

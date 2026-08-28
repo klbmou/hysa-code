@@ -227,3 +227,4 @@ describe('web research routing', () => {
     assert.ok(output.includes('[example.com]'), 'should use domain format [domain.com]');
   });
 });
+

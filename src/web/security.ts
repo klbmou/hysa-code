@@ -32,6 +32,21 @@ export function securityHeaders(_req: Request, res: Response, next: NextFunction
   next();
 }
 
+export function createCorsMiddleware(): (req: Request, res: Response, next: NextFunction) => void {
+  return (req, res, next) => {
+    const origin = req.headers['origin'] || '*';
+    res.setHeader('Access-Control-Allow-Origin', origin === 'null' ? '*' : origin);
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, x-api-key, Authorization');
+    res.setHeader('Access-Control-Allow-Credentials', 'true');
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+    next();
+  };
+}
+
 export function getClientIP(req: Request): string {
   const forwarded = req.headers['x-forwarded-for'];
   if (forwarded && typeof forwarded === 'string') {

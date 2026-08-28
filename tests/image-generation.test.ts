@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { handleImageGen } from '../src/web/api.js';
+import { handleImageGen } from '../src/web/controllers/chat.controller.js';
 
 describe('image generation', () => {
   it('handleImageGen is a function', () => {
@@ -36,3 +36,4 @@ describe('image generation', () => {
     assert.ok(result.imageUrl!.includes('%D9%82%D8%B7%D8%A9'));
   });
 });
+

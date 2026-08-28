@@ -27,7 +27,7 @@ describe('YOLO tool execution', () => {
 
 describe('tool continuation API', () => {
   it('formatToolResults produces expected output', async () => {
-    const { formatToolResults } = await import('../src/web/api.js');
+    const { formatToolResults } = await import('../src/web/controllers/chat.controller.js');
     const result = formatToolResults(
       [{ type: 'read_file', params: { filePath: 'src/index.ts' } }],
       ['console.log("hello");'],
@@ -37,7 +37,7 @@ describe('tool continuation API', () => {
   });
 
   it('executeToolCalls returns dangerous=true for unsafe commands without YOLO', async () => {
-    const { executeToolCalls } = await import('../src/web/api.js');
+    const { executeToolCalls } = await import('../src/web/controllers/chat.controller.js');
     const result = await executeToolCalls([
       { type: 'execute_command', params: { command: 'rm -rf /' } },
     ], false);
@@ -46,7 +46,7 @@ describe('tool continuation API', () => {
   });
 
   it('executeToolCalls returns results for safe YOLO commands', async () => {
-    const { executeToolCalls } = await import('../src/web/api.js');
+    const { executeToolCalls } = await import('../src/web/controllers/chat.controller.js');
     const result = await executeToolCalls([
       { type: 'execute_command', params: { command: 'echo hello' } },
     ], true);
@@ -54,13 +54,13 @@ describe('tool continuation API', () => {
   });
 
   it('MAX_TOOL_STEPS is defined and reasonable', async () => {
-    const { MAX_TOOL_STEPS } = await import('../src/web/api.js');
+    const { MAX_TOOL_STEPS } = await import('../src/web/controllers/chat.controller.js');
     assert.ok(typeof MAX_TOOL_STEPS === 'number');
     assert.ok(MAX_TOOL_STEPS > 0 && MAX_TOOL_STEPS <= 15);
   });
 
   it('continueChat module exports correctly', async () => {
-    const mod = await import('../src/web/api.js');
+    const mod = await import('../src/web/controllers/chat.controller.js');
     assert.equal(typeof mod.continueChat, 'function');
     assert.equal(typeof mod.executeToolCalls, 'function');
     assert.equal(typeof mod.formatToolResults, 'function');
@@ -72,7 +72,7 @@ describe('tool continuation API', () => {
   });
 
   it('continueChat with invalid messages returns error', async () => {
-    const { continueChat } = await import('../src/web/api.js');
+    const { continueChat } = await import('../src/web/controllers/chat.controller.js');
     const result = await continueChat([], [], []);
     assert.ok('message' in result || 'error' in result);
   });
@@ -80,7 +80,7 @@ describe('tool continuation API', () => {
 
 describe('web chat continuation flow', () => {
   it('executeToolCalls handles mixed tool types safely', async () => {
-    const { executeToolCalls } = await import('../src/web/api.js');
+    const { executeToolCalls } = await import('../src/web/controllers/chat.controller.js');
     const result = await executeToolCalls([
       { type: 'read_file', params: { filePath: 'src/index.ts' } },
       { type: 'execute_command', params: { command: 'echo mixed' } },
@@ -90,7 +90,7 @@ describe('web chat continuation flow', () => {
   });
 
   it('executeToolCalls marks edit_file as dangerous', async () => {
-    const { executeToolCalls } = await import('../src/web/api.js');
+    const { executeToolCalls } = await import('../src/web/controllers/chat.controller.js');
     const result = await executeToolCalls([
       { type: 'edit_file', params: { filePath: 'src/test.ts', content: 'test' } },
     ], true);
@@ -99,7 +99,7 @@ describe('web chat continuation flow', () => {
   });
 
   it('buildSystemPrompt is used by continueChat', async () => {
-    const { continueChat } = await import('../src/web/api.js');
+    const { continueChat } = await import('../src/web/controllers/chat.controller.js');
     const result = await continueChat(
       [{ role: 'user', content: 'hello' }],
       [{ type: 'execute_command', params: { command: 'echo hi' } }],
@@ -110,7 +110,7 @@ describe('web chat continuation flow', () => {
   });
 
   it('formatToolResults handles multiple tools with mixed types', async () => {
-    const { formatToolResults } = await import('../src/web/api.js');
+    const { formatToolResults } = await import('../src/web/controllers/chat.controller.js');
     const result = formatToolResults([
       { type: 'read_file', params: { filePath: 'a.ts' } },
       { type: 'execute_command', params: { command: 'npm test' } },
@@ -122,7 +122,7 @@ describe('web chat continuation flow', () => {
   });
 
   it('continueChat response includes message field', async () => {
-    const { continueChat } = await import('../src/web/api.js');
+    const { continueChat } = await import('../src/web/controllers/chat.controller.js');
     const result = await continueChat(
       [{ role: 'user', content: 'hello' }],
       [{ type: 'execute_command', params: { command: 'echo test' } }],
@@ -153,14 +153,14 @@ describe('UX diagnostics', () => {
   });
 
   it('handleChat response includes message and toolCalls fields', async () => {
-    const { handleChat } = await import('../src/web/api.js');
+    const { handleChat } = await import('../src/web/controllers/chat.controller.js');
     const result = await handleChat({ messages: [] });
     assert.ok(typeof result.message === 'string');
     assert.ok('toolCalls' in result);
   });
 
   it('dangerous command detection in executeToolCalls provides reason text', async () => {
-    const { executeToolCalls } = await import('../src/web/api.js');
+    const { executeToolCalls } = await import('../src/web/controllers/chat.controller.js');
     const result = await executeToolCalls([
       { type: 'execute_command', params: { command: 'rm -rf /' } },
       { type: 'execute_command', params: { command: 'git reset --hard' } },
@@ -171,3 +171,4 @@ describe('UX diagnostics', () => {
     assert.ok(result.results[1].includes('Requires manual'));
   });
 });
+

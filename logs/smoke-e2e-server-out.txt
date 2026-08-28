@@ -1,0 +1,81 @@
+
+  [HYSA Web] Frontend served on http://0.0.0.0:18787
+  [HYSA Web] API server listening on port 18787
+  [HYSA Web] API routes registered:
+    · /api/status
+    · /api/config
+    · /api/project/tree
+    · /api/file
+    · /api/file/save
+    · /api/file/preview
+    · /api/chat
+    · /api/chat/stream
+    · /api/chat/continue
+    · /api/run
+    · /api/yolo
+    · /api/image/generate
+    · /api/image/proxy
+    · /api/debug/image
+    · /api/debug/search
+    · /api/fallback
+    · /api/download/exe
+  [HYSA Web] JSON 404 catch-all active for unmatched /api/*
+  [HYSA Web] Production server listening on 0.0.0.0:18787
+[HYSA Chat] [req:1] handleChat called, messages=1, attachments=0
+[HYSA Chat] Starting chat with provider: OpenAI Router, model: oc/deepseek-v4-flash-free
+[ProjectMode] input="Say OK only, no other text" taskKind=simple_chat workspaceLoaded=true hasEnglishKeywords=false hasArabicKeywords=false
+[HYSA Chat] [req:1] task=simple_chat projectMode=false reason=Simple chat with no project keywords simple=true projectQuery=false useProjectCtx=false
+[ProjectMode] taskKind=simple_chat projectMode=false isProjectQuery=false useProjectCtx=false filesAvailable=282
+[ProjectMode] filesAvailable=282 treeLength=10713
+[HYSA Chat] Sending 1 messages to provider
+  Smart: Trying 9Router / oc/deepseek-v4-flash-free...
+[provider] selected provider: ninerouter
+[provider] routed model: oc/deepseek-v4-flash-free
+[provider] selected provider: ninerouter
+[provider] actual upstream provider: ninerouter
+[provider] routed model: oc/deepseek-v4-flash-free
+[provider] payload type: text
+[provider] capability type: text-only
+  ✅ 9Router / oc/deepseek-v4-flash-free — 1.8s
+[HYSA Chat] Provider response received successfully
+[HYSA Chat] [req:2] handleChat called, messages=1, attachments=0
+[HYSA Chat] Starting chat with provider: OpenAI Router, model: oc/deepseek-v4-flash-free
+[ProjectMode] input="?? ??? OK? ?? ???? ?? ??? ???" taskKind=simple_chat workspaceLoaded=true hasEnglishKeywords=false hasArabicKeywords=false
+[HYSA Chat] [req:2] task=simple_chat projectMode=false reason=Simple chat with no project keywords simple=true projectQuery=false useProjectCtx=false
+[ProjectMode] taskKind=simple_chat projectMode=false isProjectQuery=false useProjectCtx=false filesAvailable=282
+[ProjectMode] filesAvailable=282 treeLength=10713
+[HYSA Chat] Sending 1 messages to provider
+  Smart: Trying 9Router / oc/deepseek-v4-flash-free...
+[provider] selected provider: ninerouter
+[provider] routed model: oc/deepseek-v4-flash-free
+[provider] selected provider: ninerouter
+[provider] actual upstream provider: ninerouter
+[provider] routed model: oc/deepseek-v4-flash-free
+[provider] payload type: text
+[provider] capability type: text-only
+[SmartRouter][req:2] 9Router raw failure: status=unknown | error.type=network | error.message=Request was aborted. | provider=ninerouter | model=oc/deepseek-v4-flash-free | upstream=unknown | body=empty
+  9Router / oc/deepseek-v4-flash-free — network. Cooldown 20s.
+  Smart: Trying 9Router / gemini/gemini-3.1-flash-lite-preview...
+[provider] selected provider: ninerouter
+[provider] routed model: gemini/gemini-3.1-flash-lite-preview
+[provider] selected provider: ninerouter
+[provider] actual upstream provider: ninerouter
+[provider] routed model: gemini/gemini-3.1-flash-lite-preview
+[provider] payload type: text
+[provider] capability type: vision
+  ✅ 9Router / gemini/gemini-3.1-flash-lite-preview — 4.3s
+[HYSA Chat] Provider response received successfully
+[HYSA Chat] [req:3] handleChatStream called, messages=1, attachments=0
+[ProjectMode] input="Say OK only" taskKind=simple_chat workspaceLoaded=true hasEnglishKeywords=false hasArabicKeywords=false
+[HYSA Chat] [req:3] task=simple_chat projectMode=false reason=Simple chat with no project keywords simple=true
+[ProjectMode] taskKind=simple_chat projectMode=false isProjectQuery=false useProjectCtx=false filesAvailable=282
+[ProjectMode] filesAvailable=282 treeLength=10713
+[WebChat] incoming="Say OK only"
+[WebSearch] intent=chat (no search pattern matched for: "Say OK only")
+[provider] selected provider: ninerouter
+[provider] routed model: gemini/gemini-3.1-flash-lite-preview
+[provider] selected provider: ninerouter
+[provider] actual upstream provider: ninerouter
+[provider] routed model: gemini/gemini-3.1-flash-lite-preview
+[provider] payload type: stream
+[provider] capability type: vision

@@ -103,6 +103,8 @@ const HEALTH_TTL_MS = parseInt(process.env.HYSA_MODEL_HEALTH_TTL_MS || '60000', 
 const DEFAULT_COOLDOWN_MS = parseInt(process.env.HYSA_MODEL_COOLDOWN_MS || '60000', 10);
 const RATE_LIMIT_COOLDOWN_MS = parseInt(process.env.HYSA_RATE_LIMIT_COOLDOWN_MS || '120000', 10);
 const PROVIDER_COOLDOWN_MS = parseInt(process.env.HYSA_PROVIDER_COOLDOWN_MS || '120000', 10);
+const RATE_LIMIT_BACKOFF_BASE_MS = Math.max(60000, parseInt(process.env.HYSA_RATE_LIMIT_BACKOFF_BASE_MS || '60000', 10));
+const RATE_LIMIT_BACKOFF_MAX_MS = Math.max(RATE_LIMIT_BACKOFF_BASE_MS, parseInt(process.env.HYSA_RATE_LIMIT_BACKOFF_MAX_MS || '900000', 10));
 
 const providerAnalyticsStore = new Map<string, ProviderAnalytics>();
 
@@ -431,6 +433,18 @@ export function markProviderCooldown(provider: string, reason: string, seconds: 
     failedCount: (existing?.failedCount ?? 0) + 1,
   });
   persistState();
+}
+
+export function getProviderBackoffSeconds(provider: string, retryAfterSeconds?: number | null): number {
+  ensureLoaded();
+  pruneExpiredCooldowns();
+  const existingFailures = providerCooldowns.get(provider)?.failedCount ?? 0;
+  const exponentialMs = Math.min(
+    RATE_LIMIT_BACKOFF_MAX_MS,
+    RATE_LIMIT_BACKOFF_BASE_MS * Math.pow(2, Math.min(existingFailures, 6)),
+  );
+  const retryAfterMs = retryAfterSeconds && retryAfterSeconds > 0 ? retryAfterSeconds * 1000 : 0;
+  return Math.ceil(Math.max(60000, exponentialMs, retryAfterMs) / 1000);
 }
 
 export function isOnCooldown(provider: string, model: string): boolean {

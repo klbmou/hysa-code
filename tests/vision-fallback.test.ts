@@ -1,7 +1,7 @@
 import { describe, it, beforeEach, afterEach } from 'node:test';
 import * as assert from 'node:assert/strict';
 import type { HysaConfig } from '../src/config/keys.js';
-import { getVisionFallbackCandidates, getVisionFallbackErrorMessage, buildVisionMessages, hasImageAttachments, supportsVision, sanitizeMessagesForTextModel, clearNinerouterVisionCache } from '../src/web/api.js';
+import { getVisionFallbackCandidates, getVisionFallbackErrorMessage, buildVisionMessages, hasImageAttachments, supportsVision, sanitizeMessagesForTextModel, clearNinerouterVisionCache } from '../src/web/controllers/chat.controller.js';
 import { hasVisionCapability } from '../src/ai/provider-capabilities.js';
 
 function mockConfig(overrides: Partial<HysaConfig> = {}): HysaConfig {
@@ -490,3 +490,4 @@ describe('validateProviderConsistency', () => {
     assert.equal(validate('deepseek', 'deepseek-chat'), true, 'text-only model should pass without task');
   });
 });
+

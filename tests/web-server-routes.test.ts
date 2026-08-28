@@ -216,3 +216,4 @@ describe('Web server routes', () => {
     assert.equal(res.json.provider, 'test');
   });
 });
+

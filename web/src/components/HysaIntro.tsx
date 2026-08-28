@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import PixelMark from './PixelMark.js';
+import BrandLogo from './BrandLogo.js';
 
 export default function HysaIntro({ onDone }: { onDone: () => void }) {
   const [showText, setShowText] = useState(false);
@@ -16,23 +16,20 @@ export default function HysaIntro({ onDone }: { onDone: () => void }) {
 
   return (
     <div className={`hysa-intro ${fade ? 'hysa-intro-fade' : ''}`}>
-      <div className="hysa-intro-scanlines" />
       <div className="hysa-intro-content">
         <div className="hysa-intro-mark">
-          <PixelMark size={128} showLabel />
+          <BrandLogo size={80} />
         </div>
         <div className="hysa-intro-brand">
           {showText && (
             <>
               <span className="hysa-label-text">HYSA</span>
-              <span className="hysa-label-cursor">_</span>
             </>
           )}
         </div>
         {showSub && (
           <div className="hysa-intro-sub">
-            <span className="hysa-sub-text">loading console...</span>
-            <span className="hysa-sub-cursor">_</span>
+            <span className="hysa-sub-text">connecting...</span>
           </div>
         )}
       </div>

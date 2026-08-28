@@ -29,77 +29,8 @@ const FEATURES = [
   { icon: '📱', title: 'Mobile-friendly', desc: 'Responsive design that works on phones and tablets without sacrificing functionality or readability.' },
 ];
 
-function CopyButton({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <button className="lp-copy-btn" onClick={() => {
-      navigator.clipboard.writeText(text).then(() => {
-        setCopied(true);
-        setTimeout(() => setCopied(false), 2000);
-      }).catch(() => {});
-    }}>
-      {copied ? '✓ Copied' : 'Copy'}
-    </button>
-  );
-}
-
-function InstallTerminal() {
-  const [tab, setTab] = useState<'release' | 'dev'>('release');
-  const releaseCmd = 'npm install -g hysa-code';
-  const devCmds = [
-    'git clone https://github.com/klbmou/hysa-code',
-    'cd hysa-code',
-    'npm install && npm run build && npm run build:web',
-    'npm install -g ./hysa-code-1.0.0.tgz',
-  ];
-
-  return (
-    <div className="lp-terminal-window">
-      <div className="lp-terminal-header">
-        <div className="lp-terminal-dots">
-          <span className="lp-terminal-dot red" />
-          <span className="lp-terminal-dot yellow" />
-          <span className="lp-terminal-dot green" />
-        </div>
-        <span className="lp-terminal-title">install.sh</span>
-        <CopyButton text={tab === 'release' ? releaseCmd : devCmds.join(' ; ')} />
-      </div>
-      <div className="lp-terminal-tabs">
-        <button className={`lp-terminal-tab${tab === 'release' ? ' active' : ''}`} onClick={() => setTab('release')}>Release</button>
-        <button className={`lp-terminal-tab${tab === 'dev' ? ' active' : ''}`} onClick={() => setTab('dev')}>Developer</button>
-      </div>
-      <div className="lp-terminal-body">
-        {tab === 'release' ? (
-          <div className="lp-terminal-line">
-            <span className="lp-term-prompt-sign">$</span>
-            <span className="lp-term-command">{releaseCmd}</span>
-            <span className="lp-term-cursor" />
-          </div>
-        ) : (
-          devCmds.map((cmd, i) => (
-            <div key={i} className="lp-terminal-line">
-              <span className="lp-term-prompt-sign">$</span>
-              <span className="lp-term-command">{cmd}</span>
-            </div>
-          ))
-        )}
-      </div>
-      <div className="lp-terminal-footer">
-        {tab === 'release' ? (
-          <>
-            <span className="lp-terminal-rec">Recommended</span>
-            <span>Stable release · no build required</span>
-          </>
-        ) : (
-          <>
-            <span className="lp-terminal-rec dev">Clone & build</span>
-            <span>Requires Node.js 18+</span>
-          </>
-        )}
-      </div>
-    </div>
-  );
-}
+import { HeroSection } from './components/HeroSection';
+import { InstallTerminal } from './components/InstallTerminal';
 
 function Section({ title, desc, alt, children, id }: {
   title?: string; desc?: string; alt?: boolean; children: React.ReactNode; id?: string;
@@ -179,49 +110,7 @@ export default function LandingPage() {
       </nav>
 
       {/* ── Hero ── */}
-      <section className="lp-hero">
-        <div className="lp-hero-content">
-          <div className="lp-hero-badges">
-            <span className="lp-hero-badge">
-              <span className="lp-badge-dot" />
-              Open source
-            </span>
-            <span className="lp-hero-badge">
-              <span className="lp-badge-dot green" />
-              CLI + Web UI
-            </span>
-            <span className="lp-hero-badge">
-              <span className="lp-badge-dot blue" />
-              v1.0.0 Stable
-            </span>
-          </div>
-
-          <h1 className="lp-hero-title">
-            <span className="lp-hero-title-line">HYSA <span className="lp-hero-accent">Code</span></span>
-            <span className="lp-hero-subtitle">The AI coding assistant that edits your project files</span>
-          </h1>
-
-          <p className="lp-hero-desc">
-            Chat with your codebase from the terminal or browser. HYSA reads files,
-            proposes changes, shows diffs, asks before writing, and runs commands — all with your approval.
-          </p>
-
-          <div className="lp-hero-actions">
-            <button className="lp-btn lp-btn-primary lp-btn-lg" onClick={handleLaunchChat}>
-              Launch Chat
-            </button>
-            <a href="https://github.com/klbmou/hysa-code" target="_blank" rel="noopener noreferrer" className="lp-btn lp-btn-secondary lp-btn-lg">
-              View on GitHub
-            </a>
-          </div>
-          {typeof (window as any).__HYSA_PUBLIC_API_KEY__ === 'string' && (
-            <label className="lp-remember-key">
-              <input type="checkbox" checked={rememberKey} onChange={e => setRememberKey(e.target.checked)} />
-              <span>Remember access key on this device</span>
-            </label>
-          )}
-        </div>
-      </section>
+      <HeroSection handleLaunchChat={handleLaunchChat} rememberKey={rememberKey} setRememberKey={setRememberKey} />
 
       {/* ── Product Preview ── */}
       <Section title="See it in action" desc="HYSA reads your code, shows diffs, and applies changes with your approval." alt id="features">

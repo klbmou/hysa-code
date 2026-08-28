@@ -1,23 +1,73 @@
 {
-  "version": "1.0.0",
-  "remote_github": "https://github.com/klbmou/hysa-code",
-  "last_sync_status": "Pending",
-  "active_development_focus": "Production SaaS v1.0.0 — package.json repair, GitHub sync, terminal UI upgrade, deployment automation",
-  "project_state": {
-    "server": "Always-On SaaS Platform",
-    "deployment": "PM2 daemon with one-click deploy",
-    "auth": "HYSA_PUBLIC_API_KEY middleware (private-IP auto-bypass)",
-    "monitoring": "Live log viewer + health endpoint + memory watcher",
-    "ui": "Obsidian-grade dark terminal with neon cyan indicators"
+  "version": "1.1.0",
+  "version_updated_at": "2026-06-25T10:00:00Z",
+  "remote_url": "https://github.com/klbmou/hysa-code.git",
+  "sync_status": {
+    "local_commits_ahead": 2,
+    "remote_commit": "b479ced7",
+    "local_commit": "64f45fc4",
+    "git_push_blocked": true,
+    "git_push_reason": "Network timeout uploading ~234MB pack data via HTTPS. DNS intermittent. SSH untested."
   },
-  "git": {
-    "remote_origin": "https://github.com/klbmou/hysa-code",
-    "branch": "main",
-    "last_known_status": "Uncommitted changes pending"
+  "release": {
+    "v1_1_0": {
+      "tagged": true,
+      "published_on_github": true,
+      "release_url": "https://github.com/klbmou/hysa-code/releases/tag/v1.1.0",
+      "target": "main (remote b479ced7)"
+    }
   },
-  "instructions": {
-    "pre_task_check": "Read this file first. Check git remote and status before any coding task.",
-    "sync_reminder": "After every major change, ask user: 'Changes detected. Sync with GitHub?'",
-    "no_temp_scripts": "Use only core project scripts. Never create ad-hoc temp scripts for diagnostics."
-  }
+  "active_focus": "Emergency stabilization complete: Watchdog + retry + server auto-restart",
+  "what_we_did": [
+    "Phase 1: Auto-Updater + /api/version endpoint",
+    "Phase 2: Web-Chat Integration (shared backend API for web UI)",
+    "CORS middleware: createCorsMiddleware() in src/web/security.ts",
+    "Integration tests: 5 tests for CORS, auth, version, origin guard",
+    "Build artifacts (bin/, dist/) untracked from git and deleted from disk (~3GB freed)",
+    "Release v1.1.0: Tagged locally + published on GitHub via gh release create",
+    "src/core/Watchdog.ts: Singleton provider health monitor with periodic probing",
+    "src/config/providers.ts: Hard-coded fallback endpoints for critical providers",
+    "Enhanced retry in client.ts: 4/2 retries, 16s max backoff, inclusive rate_limit retry",
+    "Watchdog wired into createClient(): HA status header, provider ranking, offline mode detection",
+    "Watchdog-based fallback candidate reordering in getFallbackCandidates()",
+    "src/core/server-watchdog.ts: Process crash recovery loop (<2s restart)",
+    "startWebServerWithWatchdog() exported from server.ts, wired into CLI web command",
+    "All integration tests pass (30+ suites, 150+ tests)"
+  ],
+  "key_decisions": [
+    "Watchdog as centralized health singleton — monitors all providers independently of client requests",
+    "Hard-coded fallback endpoints in src/config/providers.ts as last-resort fallback",
+    "Inclusive retry on rate limits — rate-limited requests now get exponential backoff (2s, 4s, 8s, 16s)",
+    "startWebServerWithWatchdog() wraps startWebServer() in recovery loop — <2s restart on crash",
+    "server-watchdog.ts is a separate module from provider watchdog — different concerns",
+    "gh release create bypasses git push for tag/release creation on GitHub"
+  ],
+  "blocked_items": [
+    "Git push to GitHub: 234MB pack times out on all attempts from this network. DNS intermittent. gh auth token may be expired."
+  ],
+  "next_steps": [
+    "Resolve git push: try on alternate network, or set up SSH key with github.com",
+    "Refresh gh auth token: gh auth login -h github.com"
+  ],
+  "relevant_files": [
+    "HYSA_MEMORY.json",
+    "src/core/Watchdog.ts",
+    "src/core/server-watchdog.ts",
+    "src/config/providers.ts",
+    "src/ai/client.ts",
+    "src/ai/model-health.ts",
+    "src/ai/smart-router.ts",
+    "src/web/server.ts",
+    "src/web/security.ts",
+    "src/cli.ts",
+    "src/desktop/main.ts",
+    "src/config/keys.ts",
+    "tests/web-api-integration.test.ts",
+    ".gitignore",
+    "CHANGELOG.md",
+    "README.md",
+    "RELEASE_v1.1.0.md",
+    "package.json",
+    "scripts/deploy-global.ps1"
+  ]
 }

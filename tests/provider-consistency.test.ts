@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import * as assert from 'node:assert/strict';
 import { hasVisionCapability } from '../src/ai/provider-capabilities.js';
-import { sanitizeMessagesForTextModel } from '../src/web/api.js';
+import { sanitizeMessagesForTextModel } from '../src/web/controllers/chat.controller.js';
 
 describe('provider consistency', () => {
   it('provider/model mismatch is detected', () => {
@@ -65,3 +65,4 @@ describe('provider consistency', () => {
     assert.ok(content.includes('after image'));
   });
 });
+

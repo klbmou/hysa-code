@@ -30,3 +30,9 @@ github/
 .openclaw/
 dist/download.exe
 web/dist/download.exe
+
+# Build artifacts
+bin/
+dist/
+
+bin/

@@ -455,3 +455,4 @@ describe('brain-quality', { concurrency: false }, () => {
     assert.ok(normalizeLabel('use react for frontend').includes('react'));
   });
 });
+

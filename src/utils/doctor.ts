@@ -867,7 +867,7 @@ export async function runVisionDiagnostics(debug = false): Promise<void> {
   console.log();
 
   // Check what the fallback candidates would be
-  const { getVisionFallbackCandidates } = await import('../web/api.js');
+  const { getVisionFallbackCandidates } = await import('../web/controllers/chat.controller.js');
   const candidates = await getVisionFallbackCandidates(config);
 
   if (candidates.length === 0) {
@@ -1236,3 +1236,4 @@ export async function runDoctor(debug = false, provider?: string, options: Docto
     console.log(pc.green('\n  All checks passed! HYSA Code is ready to use.\n'));
   }
 }
+

@@ -237,3 +237,4 @@ describe('applyTaskBasedRouting', () => {
     assert.ok(firstGemini < firstDeepSeek, 'Gemini before DeepSeek for search without switching');
   });
 });
+

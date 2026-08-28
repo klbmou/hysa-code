@@ -5,16 +5,15 @@ interface StatusBarProps {
   loading: boolean;
   messageCount: number;
   yolo: boolean;
-  onLogsClick?: () => void;
+  provider?: string;
 }
 
-export default function StatusBar({ fileCount, loading, messageCount, yolo, onLogsClick }: StatusBarProps) {
+export default function StatusBar({ fileCount, loading, messageCount, yolo, provider }: StatusBarProps) {
   return (
     <div className="statusbar">
       <div className="statusbar-left">
-        <span className="statusbar-item">HYSA Web</span>
+        <span className="statusbar-item statusbar-provider">{provider || '9router | Active'}</span>
         {yolo && <span className="statusbar-item yolo-indicator">[YOLO]</span>}
-        <span className="statusbar-item statusbar-logs" onClick={onLogsClick} title="Open server logs">logs ▸</span>
       </div>
       <div className="statusbar-right">
         <span className="statusbar-item">{fileCount} files</span>

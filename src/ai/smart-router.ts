@@ -8,6 +8,7 @@ import {
   clearRequestSkips,
   getFallbackEvents,
   getHealthRecord,
+  getProviderBackoffSeconds,
   getProviderCooldownRemaining,
   isOnCooldown,
   isProviderOnCooldown,
@@ -47,6 +48,8 @@ import {
 const LOG = '[SmartRouter]';
 const ATTEMPT_TIMEOUT_MS = 25000;
 const MAX_TOTAL_TIME_MS = 120000;
+
+const RACE_MODE_ENABLED = process.env.HYSA_RACE_MODE === 'true';
 const LOCAL_TIMEOUT_MS = 15000;
 const PROVIDER_FAILURE_COOLDOWN_THRESHOLD = 3;
 const ALL_PROVIDERS_UNAVAILABLE_MESSAGE = 'All currently configured providers are temporarily unavailable or rate-limited.';
@@ -70,6 +73,10 @@ function getAttemptTimeout(provider: string): number {
   const envTimeout = getEnvInt('HYSA_CHAT_TIMEOUT_MS', 0);
   if (envTimeout > 0) return envTimeout;
   return getProviderTimeoutForTask(provider, lastTaskKind);
+}
+
+function buildRateLimitBackoffMessage(label: string, cooldownSec: number): string {
+  return `${label} is rate-limited. HYSA paused automatic retries for ${cooldownSec} seconds to avoid sending more requests. Please try again after the cooldown, or switch to another connected provider.`;
 }
 
 function validateProviderConsistency(provider: string, model: string, taskKind?: string): boolean {
@@ -149,6 +156,24 @@ export function createSmartRouter(config: HysaConfig, _signal?: AbortSignal): AI
         }
       }
 
+      // ── Race Mode: dispatch to 9router AND top non-9router simultaneously ──
+      if (RACE_MODE_ENABLED && attempts.length >= 2) {
+        const nrIdx = attempts.findIndex(c => c.provider === 'ninerouter');
+        const otherIdx = attempts.findIndex(c => c.provider !== 'ninerouter');
+        if (nrIdx >= 0 && otherIdx >= 0) {
+          const nrCandidate = attempts[nrIdx];
+          const otherCandidate = attempts[otherIdx];
+          if (debug) console.log(`${LOG}[req:${reqId}] Race Mode: racing 9Router (${nrCandidate.model}) vs ${otherCandidate.label}`);
+          const raceResult = await tryRaceMode(
+            nrCandidate, otherCandidate, config, messages, systemPrompt, signal, taskKind, debug,
+          );
+          if (raceResult) {
+            return raceResult;
+          }
+          if (debug) console.log(`${LOG}[req:${reqId}] Race Mode: both failed, falling through to normal attempt loop`);
+        }
+      }
+
       // ── Try candidates ──
       if (attempts.length === 0) {
         const localHint = isLocalFallbackEnabled(config)
@@ -166,7 +191,7 @@ export function createSmartRouter(config: HysaConfig, _signal?: AbortSignal): AI
       for (let i = 0; i < attempts.length; i++) {
         const c = attempts[i];
 
-        if (c.provider !== 'ninerouter' && isProviderOnCooldown(c.provider)) {
+        if (isProviderOnCooldown(c.provider)) {
           if (!skippedProviders.has(c.provider)) {
             skippedProviders.add(c.provider);
             const remaining = Math.ceil(getProviderCooldownRemaining(c.provider) / 1000);
@@ -264,7 +289,9 @@ export function createSmartRouter(config: HysaConfig, _signal?: AbortSignal): AI
 
           const cat = categorizeProviderError(c.provider, err);
           const retryAfter = getRetryAfterSeconds(err);
-          const cooldownSec = retryAfter ?? getCooldownSeconds(cat);
+          const cooldownSec = cat === 'rate_limit'
+            ? getProviderBackoffSeconds(c.provider, retryAfter)
+            : retryAfter ?? getCooldownSeconds(cat);
 
           if (c.provider === 'ninerouter') {
             ninerouterModelFailures += 1;
@@ -277,13 +304,14 @@ export function createSmartRouter(config: HysaConfig, _signal?: AbortSignal): AI
           if (cat === 'rate_limit' || cat === 'timeout' || cat === 'quota') {
             markModelCooldown(c.provider, c.model, errMsg, cooldownSec, cat);
           }
-          if (cat === 'rate_limit' && c.provider !== 'ninerouter') {
-            const reason = `${c.provider} rate-limited on ${c.model}; provider cooldown active`;
-            markProviderCooldown(c.provider, reason, Math.max(cooldownSec, 120), cat);
+          if (cat === 'rate_limit') {
+            const reason = `${c.provider} rate-limited on ${c.model}; provider backoff active`;
+            markProviderCooldown(c.provider, reason, cooldownSec, cat);
             addFallbackEvent(c.provider, '', reason);
+            throw new Error(buildRateLimitBackoffMessage(c.label, cooldownSec));
           }
           const providerCooldownReason = recordProviderFailure(providerStats, c.provider, cat, providerTargets.get(c.provider) ?? 1);
-          if (providerCooldownReason && c.provider !== 'ninerouter' && cat !== 'rate_limit') {
+          if (providerCooldownReason && c.provider !== 'ninerouter') {
             markProviderCooldown(c.provider, providerCooldownReason, Math.max(cooldownSec, 120), cat);
             addFallbackEvent(c.provider, '', providerCooldownReason);
             if (!debug) {
@@ -563,6 +591,94 @@ type RouterCandidate = { provider: string; model: string; label: string; priorit
 interface ProviderAttemptStats {
   attempts: number;
   failures: ErrorCategory[];
+}
+
+async function tryRaceMode(
+  nrCandidate: RouterCandidate,
+  otherCandidate: RouterCandidate,
+  config: HysaConfig,
+  messages: Message[],
+  systemPrompt: string,
+  signal: AbortSignal | undefined,
+  taskKind: TaskKind,
+  debug: boolean,
+): Promise<AIResponse | null> {
+  const nrClient = createSingleClient(
+    'ninerouter' as ProviderType,
+    nrCandidate.model,
+    config.apiKeys,
+    config.ollamaBaseUrl,
+    config.localOpenAiBaseUrl,
+    config.localOpenAiModel,
+    config,
+  );
+  const otherClient = createSingleClient(
+    otherCandidate.provider as ProviderType,
+    otherCandidate.model,
+    config.apiKeys,
+    config.ollamaBaseUrl,
+    config.localOpenAiBaseUrl,
+    config.localOpenAiModel,
+    config,
+  );
+
+  const nrTimeout = getAttemptTimeout(nrCandidate.provider);
+  const otherTimeout = getAttemptTimeout(otherCandidate.provider);
+
+  const result = await Promise.race([
+    (async () => {
+      const ac = new AbortController();
+      const timer = setTimeout(() => ac.abort(), nrTimeout);
+      if (signal) signal.addEventListener('abort', () => { clearTimeout(timer); ac.abort(); }, { once: true });
+      try {
+        const nrResult = await nrClient.sendMessage(messages, systemPrompt, ac.signal);
+        clearTimeout(timer);
+        if (nrResult.message?.trim() || (nrResult.toolCalls && nrResult.toolCalls.length > 0)) {
+          const duration = 0;
+          markHealth('ninerouter', nrCandidate.model, 'healthy', 'success', 'unknown', duration);
+          logProviderSuccess('ninerouter', nrCandidate.model).catch(() => {});
+          setLastSuccessfulProvider('ninerouter', nrCandidate.model);
+          addFallbackEvent('ninerouter', nrCandidate.model, 'Race Mode winner: 9Router');
+          if (debug) console.log(`${LOG} Race Mode: 9Router won`);
+          return {
+            ...nrResult,
+            provider: PROVIDER_DEFAULTS.ninerouter?.label || 'ninerouter',
+            model: nrCandidate.model,
+            fallbackEvents: getFallbackEvents().map(e => e.reason),
+          };
+        }
+      } catch { clearTimeout(timer); }
+      return null;
+    })(),
+    (async () => {
+      const ac = new AbortController();
+      const timer = setTimeout(() => ac.abort(), otherTimeout);
+      if (signal) signal.addEventListener('abort', () => { clearTimeout(timer); ac.abort(); }, { once: true });
+      try {
+        const otherResult = await otherClient.sendMessage(messages, systemPrompt, ac.signal);
+        clearTimeout(timer);
+        if (otherResult.message?.trim() || (otherResult.toolCalls && otherResult.toolCalls.length > 0)) {
+          const duration = 0;
+          markHealth(otherCandidate.provider, otherCandidate.model, 'healthy', 'success', 'unknown', duration);
+          logProviderSuccess(otherCandidate.provider, otherCandidate.model).catch(() => {});
+          setLastSuccessfulProvider(otherCandidate.provider, otherCandidate.model);
+          addFallbackEvent(otherCandidate.provider, otherCandidate.model, 'Race Mode winner: ' + otherCandidate.label);
+          if (debug) console.log(`${LOG} Race Mode: ${otherCandidate.label} won`);
+          setLastFallbackUsed(otherCandidate.label);
+          return {
+            ...otherResult,
+            provider: PROVIDER_DEFAULTS[otherCandidate.provider as ProviderType]?.label || otherCandidate.provider,
+            model: otherCandidate.model,
+            fallbackEvents: getFallbackEvents().map(e => e.reason),
+          };
+        }
+      } catch { clearTimeout(timer); }
+      return null;
+    })(),
+  ]);
+
+  if (result) return result;
+  return null;
 }
 
 async function getRuntimeProviderModels(config: HysaConfig, taskKind: TaskKind): Promise<RuntimeProviderModels> {

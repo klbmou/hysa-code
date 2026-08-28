@@ -1,5 +1,24 @@
 import React, { useState, useCallback, useRef, useEffect } from 'react';
 import type { Attachment } from './Composer.js';
+import markdownit from 'markdown-it';
+import Prism from 'prismjs';
+import 'prismjs/components/prism-javascript';
+import 'prismjs/components/prism-typescript';
+import 'prismjs/components/prism-jsx';
+import 'prismjs/components/prism-tsx';
+import 'prismjs/components/prism-bash';
+import 'prismjs/components/prism-json';
+import 'prismjs/components/prism-css';
+import 'prismjs/components/prism-markdown';
+import 'prismjs/components/prism-python';
+import 'prismjs/components/prism-yaml';
+import 'prismjs/components/prism-diff';
+
+const md = markdownit({
+  html: false,
+  breaks: true,
+  linkify: true,
+});
 
 interface SourceLink {
   domain: string;
@@ -17,12 +36,13 @@ export interface Source {
 function extractSourceLinks(text: string): SourceLink[] {
   const links: SourceLink[] = [];
   const urlPattern = /\[([^\]]+)\]\(([^)]+)\)/g;
-  let match;
+  let match: RegExpExecArray | null;
   while ((match = urlPattern.exec(text)) !== null) {
     try {
       const domain = new URL(match[2]).hostname.replace(/^www\./, '');
-      if (!links.some(l => l.domain === domain && l.title === match[1])) {
-        links.push({ domain, title: match[1], url: match[2] });
+      const title = match[1];
+      if (!links.some(l => l.domain === domain && l.title === title)) {
+        links.push({ domain, title, url: match[2] });
       }
     } catch { /* skip invalid URLs */ }
   }
@@ -66,58 +86,75 @@ const EXT_LABEL: Record<string, string> = {
 };
 
 function renderMarkdown(text: string): React.ReactNode[] {
+  const safeText = text || '';
+  if (!safeText.trim()) return [];
+  let tokens: ReturnType<typeof md.parse> = [];
+  try {
+    tokens = md.parse(safeText, {});
+  } catch {
+    return [<p key="fallback" className="msg-paragraph" dir="auto">{safeText}</p>];
+  }
   const parts: React.ReactNode[] = [];
-  const lines = text.split('\n');
   let i = 0;
 
-  while (i < lines.length) {
-    const line = lines[i];
+  while (i < tokens.length) {
+    const t = tokens[i];
 
-    // Code blocks (multi-line)
-    if (line.startsWith('```')) {
-      const lang = line.slice(3).trim();
-      const codeLines: string[] = [];
-      i++;
-      while (i < lines.length && !lines[i].startsWith('```')) {
-        codeLines.push(lines[i]);
-        i++;
-      }
-      i++; // skip closing ```
+    // Code fences
+    if (t.type === 'fence') {
       parts.push(
-        <CodeBlock key={`cb-${parts.length}`} language={lang || 'text'} code={codeLines.join('\n')} />
+        <CodeBlock key={`cb-${parts.length}`} language={(t.info || '').trim()} code={t.content} />
       );
+      i++;
+      continue;
+    }
+
+    if (t.type === 'code_block') {
+      parts.push(<CodeBlock key={`cb-${parts.length}`} language="" code={t.content} />);
+      i++;
       continue;
     }
 
     // Headings
-    const headingMatch = line.match(/^(#{1,4})\s+(.+)$/);
-    if (headingMatch) {
-      const level = headingMatch[1].length;
-      const text = headingMatch[2];
+    if (t.type === 'heading_open') {
+      const level = parseInt(t.tag.slice(1), 10);
       const Tag = `h${level}` as keyof JSX.IntrinsicElements;
-      parts.push(<Tag key={`h-${parts.length}`} dir="auto">{renderInline(text)}</Tag>);
-      i++;
+      const inline = tokens[i + 1];
+      const html = inline ? md.renderer.renderInline([inline], md.options, {}) : '';
+      parts.push(<Tag key={`h-${parts.length}`} dir="auto" dangerouslySetInnerHTML={{ __html: html }} />);
+      i += 3;
       continue;
     }
 
-    // Horizontal rule
-    if (/^---+\s*$/.test(line) || /^\*\*\*+\s*$/.test(line)) {
-      parts.push(<hr key={`hr-${parts.length}`} className="msg-hr" />);
-      i++;
+    // Paragraph
+    if (t.type === 'paragraph_open') {
+      const inline = tokens[i + 1];
+      const html = inline ? md.renderer.renderInline([inline], md.options, {}) : '';
+      if (html.trim()) {
+        parts.push(<p key={`p-${parts.length}`} className="msg-paragraph" dir="auto" dangerouslySetInnerHTML={{ __html: html }} />);
+      }
+      i += 3;
       continue;
     }
 
     // Unordered list
-    if (/^\s*[\-\*]\s+/.test(line)) {
+    if (t.type === 'bullet_list_open') {
       const items: string[] = [];
-      while (i < lines.length && /^\s*[\-\*]\s+/.test(lines[i])) {
-        items.push(lines[i].replace(/^\s*[\-\*]\s+/, ''));
-        i++;
+      i++;
+      while (i < tokens.length && tokens[i].type !== 'bullet_list_close') {
+        if (tokens[i].type === 'list_item_open') {
+          i++;
+          const inner = tokens.find((tk, idx) => idx >= i && tk.type === 'inline');
+          if (inner) items.push(inner.content);
+          while (i < tokens.length && tokens[i].type !== 'list_item_close') i++;
+          if (i < tokens.length) i++;
+        } else i++;
       }
+      if (i < tokens.length) i++;
       parts.push(
         <ul key={`ul-${parts.length}`} className="msg-list">
           {items.map((item, idx) => (
-            <li key={idx} dir="auto">{renderInline(item)}</li>
+            <li key={idx} dir="auto" dangerouslySetInnerHTML={{ __html: md.renderInline(item) }} />
           ))}
         </ul>
       );
@@ -125,112 +162,47 @@ function renderMarkdown(text: string): React.ReactNode[] {
     }
 
     // Ordered list
-    if (/^\s*\d+[.)]\s+/.test(line)) {
+    if (t.type === 'ordered_list_open') {
       const items: string[] = [];
-      while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i])) {
-        items.push(lines[i].replace(/^\s*\d+[.)]\s+/, ''));
-        i++;
+      i++;
+      while (i < tokens.length && tokens[i].type !== 'ordered_list_close') {
+        if (tokens[i].type === 'list_item_open') {
+          i++;
+          const inner = tokens.find((tk, idx) => idx >= i && tk.type === 'inline');
+          if (inner) items.push(inner.content);
+          while (i < tokens.length && tokens[i].type !== 'list_item_close') i++;
+          if (i < tokens.length) i++;
+        } else i++;
       }
+      if (i < tokens.length) i++;
       parts.push(
         <ol key={`ol-${parts.length}`} className="msg-list">
           {items.map((item, idx) => (
-            <li key={idx} dir="auto">{renderInline(item)}</li>
+            <li key={idx} dir="auto" dangerouslySetInnerHTML={{ __html: md.renderInline(item) }} />
           ))}
         </ol>
       );
       continue;
     }
 
-    // Regular paragraph (collect consecutive non-empty lines)
-    if (line.trim()) {
-      const paragraphLines: string[] = [];
-      while (i < lines.length && lines[i].trim() && !lines[i].startsWith('```') && !/^(#{1,4})\s/.test(lines[i]) && !/^\s*[\-\*]\s+/.test(lines[i]) && !/^\s*\d+[.)]\s+/.test(lines[i])) {
-        paragraphLines.push(lines[i]);
-        i++;
-      }
-      parts.push(
-        <p key={`p-${parts.length}`} className="msg-paragraph" dir="auto">
-          {renderInline(paragraphLines.join('\n'))}
-        </p>
-      );
+    // Horizontal rule
+    if (t.type === 'hr') {
+      parts.push(<hr key={`hr-${parts.length}`} className="msg-hr" />);
+      i++;
       continue;
     }
 
-    // Empty line
-    if (!line.trim()) {
+    // Lone inline (no wrapping paragraph)
+    if (t.type === 'inline') {
+      const html = md.renderer.renderInline([t], md.options, {});
+      if (html.trim()) {
+        parts.push(<p key={`p-${parts.length}`} className="msg-paragraph" dir="auto" dangerouslySetInnerHTML={{ __html: html }} />);
+      }
       i++;
       continue;
     }
 
     i++;
-  }
-
-  return parts;
-}
-
-function renderInline(text: string): React.ReactNode[] {
-  const parts: React.ReactNode[] = [];
-  let remaining = text;
-
-  while (remaining.length > 0) {
-    // Inline code
-    const inlineMatch = remaining.match(/`([^`]+)`/);
-    if (inlineMatch && inlineMatch.index !== undefined) {
-      if (inlineMatch.index > 0) {
-        parts.push(<span key={`t-${parts.length}`}>{remaining.slice(0, inlineMatch.index)}</span>);
-      }
-      parts.push(<code key={`ic-${parts.length}`} className="msg-inline-code">{inlineMatch[1]}</code>);
-      remaining = remaining.slice(inlineMatch.index + inlineMatch[0].length);
-      continue;
-    }
-
-    // Bold
-    const boldMatch = remaining.match(/\*\*([^*]+)\*\*/);
-    if (boldMatch && boldMatch.index !== undefined) {
-      if (boldMatch.index > 0) {
-        parts.push(<span key={`t-${parts.length}`}>{remaining.slice(0, boldMatch.index)}</span>);
-      }
-      parts.push(<strong key={`b-${parts.length}`}>{boldMatch[1]}</strong>);
-      remaining = remaining.slice(boldMatch.index + boldMatch[0].length);
-      continue;
-    }
-
-    // Italic
-    const italicMatch = remaining.match(/(?<!\*)\*([^*]+)\*(?!\*)/);
-    if (italicMatch && italicMatch.index !== undefined) {
-      if (italicMatch.index > 0) {
-        parts.push(<span key={`t-${parts.length}`}>{remaining.slice(0, italicMatch.index)}</span>);
-      }
-      parts.push(<em key={`em-${parts.length}`}>{italicMatch[1]}</em>);
-      remaining = remaining.slice(italicMatch.index + italicMatch[0].length);
-      continue;
-    }
-
-    // Link [text](url) — render as compact citation
-    const linkMatch = remaining.match(/\[([^\]]+)\]\(([^)]+)\)/);
-    if (linkMatch && linkMatch.index !== undefined) {
-      if (linkMatch.index > 0) {
-        parts.push(<span key={`t-${parts.length}`}>{remaining.slice(0, linkMatch.index)}</span>);
-      }
-      try {
-        const domain = new URL(linkMatch[2]).hostname.replace(/^www\./, '');
-        parts.push(
-          <a key={`a-${parts.length}`} href={linkMatch[2]} target="_blank" rel="noopener noreferrer" className="msg-link">
-            {linkMatch[1]}
-            <span className="msg-link-domain">{domain}</span>
-          </a>
-        );
-      } catch {
-        parts.push(<span key={`t-${parts.length}`}>{linkMatch[0]}</span>);
-      }
-      remaining = remaining.slice(linkMatch.index + linkMatch[0].length);
-      continue;
-    }
-
-    if (remaining.length > 0) {
-      parts.push(<span key={`t-${parts.length}`}>{remaining}</span>);
-      break;
-    }
   }
 
   return parts;
@@ -281,7 +253,7 @@ function SourcesPopover({ sources, onClose }: { sources: Source[]; onClose: () =
               <div className="source-row-title">{s.title}</div>
               <div className="source-row-domain">{getDomain(s.url)}</div>
               {s.snippet && <div className="source-row-snippet">{s.snippet}</div>}
-              <a className="source-row-link" href={s.url} target="_blank" rel="noopener noreferrer">Open link ↗</a>
+              <a className="source-row-link" href={s.url} target="_blank" rel="noopener noreferrer">Open link <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ marginLeft: '4px', display: 'inline-block' }}><path d="M7 17l9.2-9.2M17 16.5V7H7.5"/></svg></a>
             </div>
           </div>
         ))}
@@ -298,7 +270,7 @@ function SourceChips({ sources, onOpen }: { sources: Source[]; onOpen: () => voi
   return (
     <div className="source-chips">
       {sources.map(s => (
-        <span key={s.rank} className="source-chip" onClick={onOpen} title={`${s.title} — ${getDomain(s.url)}`}>
+        <span key={s.rank} className="source-chip" onClick={onOpen} title={`${s.title} - ${getDomain(s.url)}`}>
           [{s.rank}]
         </span>
       ))}
@@ -308,6 +280,19 @@ function SourceChips({ sources, onOpen }: { sources: Source[]; onOpen: () => voi
 
 function CodeBlock({ language, code }: { language: string; code: string }) {
   const [copied, setCopied] = useState(false);
+  const shortLang = language.split(/\s+/)[0] || '';
+  const prismLang = Prism.languages[shortLang] ? shortLang : '';
+
+  let highlighted = '';
+  if (prismLang) {
+    try {
+      highlighted = Prism.highlight(code, Prism.languages[prismLang], prismLang);
+    } catch {
+      highlighted = code.replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }
+  } else {
+    highlighted = code.replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
 
   const handleCopy = useCallback(() => {
     navigator.clipboard.writeText(code).catch(() => {});
@@ -326,7 +311,7 @@ function CodeBlock({ language, code }: { language: string; code: string }) {
         </button>
       </div>
       <div className="msg-code-scroll">
-        <pre className="msg-code-pre"><code className="hljs">{code}</code></pre>
+        <pre className="msg-code-pre"><code className={`language-${shortLang || 'text'}`} dangerouslySetInnerHTML={{ __html: highlighted }} /></pre>
       </div>
     </div>
   );
@@ -338,7 +323,7 @@ function AttachmentCard({ attachment }: { attachment: Attachment }) {
   if (a.kind === 'image') {
     note = 'Image';
   } else if (a.kind === 'pdf' && a.pdfStatus === 'ready') note = 'PDF text extracted';
-  else if (a.kind === 'pdf' && (a.pdfStatus === 'scanned_pdf' || a.pdfStatus === 'failed')) note = 'Scanned PDF — OCR not available';
+  else if (a.kind === 'pdf' && (a.pdfStatus === 'scanned_pdf' || a.pdfStatus === 'failed')) note = 'Scanned PDF - OCR not available';
   else if (a.kind === 'pdf' && a.pdfStatus === 'too_large') note = 'PDF too large';
   else if (a.kind === 'pdf') note = 'PDF';
 
@@ -361,7 +346,7 @@ function AttachmentCard({ attachment }: { attachment: Attachment }) {
             <span className="msg-attach-name">{a.name}</span>
             <span className="msg-attach-size">
               {formatBytes(a.size)}
-              {a.kind === 'pdf' && a.pdfCharCount ? ` · ${a.pdfCharCount.toLocaleString()} chars` : ''}
+                {a.kind === 'pdf' && a.pdfCharCount ? ` - ${a.pdfCharCount.toLocaleString()} chars` : ''}
             </span>
           </div>
           {note && <span className="msg-attach-note">{note}</span>}
@@ -375,8 +360,9 @@ function AttachmentCard({ attachment }: { attachment: Attachment }) {
 }
 
 export default function MessageBubble({ kind, content, attachments, onCopy, sourceFiles, streaming, className, sources }: MessageBubbleProps) {
-  const rtl = hasRtlChars(content);
-  const sourceLinks = content ? extractSourceLinks(content) : [];
+  const safeContent = content || '';
+  const rtl = hasRtlChars(safeContent);
+  const sourceLinks = safeContent ? extractSourceLinks(safeContent) : [];
   const [showSources, setShowSources] = useState(false);
   const hasStructuredSources = sources && sources.length > 0;
 
@@ -384,16 +370,23 @@ export default function MessageBubble({ kind, content, attachments, onCopy, sour
     return (
       <div className={`msg-row assistant${className ? ` ${className}` : ''}`}>
         <div className="assistant-inner">
-          <div className="avatar">
-            <span className="avatar-h">H</span>
-          </div>
+          
           <div className="assistant-block">
             {sourceFiles && (
               <div className="msg-attach-source">Using {sourceFiles}</div>
             )}
             <div className={`assistant-bubble ${rtl ? 'arabic' : ''} ${streaming ? 'streaming' : ''}`}>
               <div className="assistant-content" dir={rtl ? 'rtl' : 'auto'}>
-                {renderMarkdown(content || '')}
+                {streaming && !safeContent ? (
+                  <span className="msg-typing" role="status" aria-label="Thinking">
+                    <span className="msg-typing-dot" />
+                    <span className="msg-typing-dot" />
+                    <span className="msg-typing-dot" />
+                  </span>
+                ) : (
+                  renderMarkdown(safeContent)
+                )}
+                {streaming && safeContent && <span className="msg-cursor" aria-hidden="true" />}
               </div>
             </div>
             {hasStructuredSources && !streaming && (
@@ -432,7 +425,7 @@ export default function MessageBubble({ kind, content, attachments, onCopy, sour
     <div className="msg-row user">
       <div className="user-inner">
         <div className={`user-bubble${rtl ? ' rtl' : ''}`} dir={rtl ? 'rtl' : 'auto'}>
-          {content}
+          {safeContent}
         </div>
         {attachments && attachments.length > 0 && (
           <div className="attachment-list">

@@ -1,6 +1,6 @@
 {
   "name": "hysa-code",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Open-source AI coding assistant CLI - multiple providers including free cloud and local models",
   "type": "module",
   "license": "MIT",
@@ -67,10 +67,11 @@
     "commander": "^12.0.0",
     "diff": "^7.0.0",
     "express": "^5.2.1",
-    "ignore": "^6.0.0",
+    "ignore": "^6.0.2",
     "openai": "^4.70.0",
     "picocolors": "^1.1.0",
-    "playwright": "^1.60.0"
+    "playwright": "^1.60.0",
+    "ws": "^8.21.3"
   },
   "pkg": {
     "assets": [
@@ -84,6 +85,7 @@
     "@types/diff": "^6.0.0",
     "@types/express": "^5.0.6",
     "@types/node": "^22.0.0",
+    "@types/ws": "^8.18.1",
     "@vitejs/plugin-react": "^4.3.0",
     "@yao-pkg/pkg": "^6.19.0",
     "react": "^18.3.0",

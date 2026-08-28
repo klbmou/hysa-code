@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import * as assert from 'node:assert/strict';
 import { hasVisionCapability } from '../src/ai/provider-capabilities.js';
-import { sanitizeMessagesForTextModel } from '../src/web/api.js';
+import { sanitizeMessagesForTextModel } from '../src/web/controllers/chat.controller.js';
 
 describe('provider/model mismatch fixes', () => {
   // ── Root cause: DeepSeek receiving image_url ──
@@ -124,3 +124,4 @@ describe('provider/model mismatch fixes', () => {
     assert.equal(typeof messages[0].content, 'string', 'content should remain string');
   });
 });
+

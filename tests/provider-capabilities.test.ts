@@ -201,3 +201,4 @@ describe('getSuggestedFallbackAction', () => {
     assert.equal(msg, 'No action needed. A usable provider is available.');
   });
 });
+

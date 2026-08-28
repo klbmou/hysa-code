@@ -105,3 +105,4 @@ describe('project-router', () => {
     assert.equal(result.projectMode, true, `Should be project mode, got: ${result.reason}`);
   });
 });
+

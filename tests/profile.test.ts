@@ -53,3 +53,4 @@ describe('user profile injection', () => {
     assert.ok(prompt.includes('Yahia'));
   });
 });
+

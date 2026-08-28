@@ -3,6 +3,11 @@ import { dirname, join, basename } from 'node:path';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
+// Read package.json for version info
+const _pkgPath = join(typeof __dirname !== 'undefined' ? __dirname : process.cwd(), 'package.json');
+const _pkg = existsSync(_pkgPath) ? JSON.parse(readFileSync(_pkgPath, 'utf-8')) : { version: '1.1.0' };
+export const HYSA_VERSION = _pkg.version;
+
 // Use __dirname for CJS (pkg), ESM fallback otherwise
 let _dirname: string;
 try {
@@ -11,10 +16,13 @@ try {
   _dirname = typeof __dirname !== 'undefined' ? __dirname : process.cwd();
 }
 
-import { getStatus, getConfig, updateConfig, getProjectTree, getFileContent, saveFile, handleChat, handleChatStream, continueChat, runCommand, getFilePreview, getYoloStatus, setYoloStatus, getFallbackStatus, handleImageGen, handleImageProxy } from './api.js';
+import { handleChat, handleChatStream, continueChat, handleImageGen, handleImageProxy, handleErrorFix, generateCommitMessage } from './controllers/chat.controller.js';
+import { getStatus, getConfig, getSystemResources, generateContextMap, updateConfig, getYoloStatus, setYoloStatus, getFallbackStatus } from './controllers/system.controller.js';
+import { getProjectTree, getFileContent, saveFile, getFilePreview, runCommand } from './controllers/files.controller.js';
 import { searchWeb, formatSearchResults, getSearchDiagnostics } from '../tools/web-search.js';
 import { RateLimiter } from './rate-limiter.js';
-import { securityHeaders, getClientIP, createOriginGuard, createPublicAccessGuard, createEndpointBlocker, rateLimitResponse } from './security.js';
+import { securityHeaders, getClientIP, createOriginGuard, createPublicAccessGuard, createEndpointBlocker, rateLimitResponse, createCorsMiddleware } from './security.js';
+import { startServerWithWatchdog } from '../core/server-watchdog.js';
 import type { Server } from 'node:http';
 
 // Keep server reference alive so GC doesn't close it
@@ -49,6 +57,7 @@ export async function startWebServer(port = 8787, host?: string): Promise<void> 
   }
 
   app.use(express.json({ limit: '50mb' }));
+  app.use(createCorsMiddleware());
   app.use(securityHeaders);
   app.use(createOriginGuard());
   app.use(createPublicAccessGuard());
@@ -57,6 +66,20 @@ export async function startWebServer(port = 8787, host?: string): Promise<void> 
   app.get('/api/health', (_req, res) => {
     const mem = process.memoryUsage();
     res.json({ status: 'ok', uptime: process.uptime(), memory: { rss: mem.rss, heapUsed: mem.heapUsed }, production: process.env.NODE_ENV === 'production', publicUrl: process.env.HYSA_PUBLIC_URL || null, publicAccessKey: !!process.env.HYSA_PUBLIC_API_KEY });
+  });
+
+  // Version endpoint (no auth) — used by auto-updater and landing page
+  app.get('/api/version', (_req, res) => {
+    const version = HYSA_VERSION;
+    const downloadUrl = process.env.HYSA_DOWNLOAD_URL || `https://github.com/klbmou/hysa-code/releases/download/v${version}/HYSA-Setup-${version}.exe`;
+    res.json({
+      version,
+      releaseDate: '2026-06-25',
+      downloadUrl,
+      changelog: `https://github.com/klbmou/hysa-code/releases/tag/v${version}`,
+      updateUrl: `https://github.com/klbmou/hysa-code/releases/download/v${version}`,
+      isStable: true,
+    });
   });
 
   // General rate limiter for all /api/* routes (baseline)
@@ -179,6 +202,15 @@ export async function startWebServer(port = 8787, host?: string): Promise<void> 
       res.status(500).json({ error: e.message });
     }
   });
+
+  app.post('/api/chat/fix-error', (req, res) => {
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+    handleErrorFix(req, (event: any) => res.write(event));
+  });
+
+  app.post('/api/git/generate-commit', generateCommitMessage);
 
   app.post('/api/chat/stream', rateLimitRoute(chatLimiter, '/api/chat/stream'), async (req, res) => {
     res.setHeader('Content-Type', 'text/event-stream');
@@ -377,3 +409,19 @@ export async function startWebServer(port = 8787, host?: string): Promise<void> 
     });
   });
 }
+
+export async function startWebServerWithWatchdog(port = 8787, host?: string): Promise<void> {
+  console.log(`[HYSA v${HYSA_VERSION}] | [ServerWatchdog] High-Availability Mode Active`);
+  await startServerWithWatchdog(
+    () => startWebServer(port, host),
+    {
+      onRestart: (count) => {
+        if (count % 10 === 0) {
+          console.warn(`[ServerWatchdog] ${count} restarts so far — check for persistent errors.`);
+        }
+      },
+    }
+  );
+}
+
+

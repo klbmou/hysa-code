@@ -146,3 +146,4 @@ describe('web-session', () => {
     assert.equal(s1.createdAt, s2.createdAt);
   });
 });
+

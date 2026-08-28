@@ -9,7 +9,7 @@ import {
   buildVisionMessages,
   clearNinerouterVisionCache,
   getVisionFallbackCandidates,
-} from '../src/web/api.js';
+} from '../src/web/controllers/chat.controller.js';
 
 function mockConfig(overrides: Partial<HysaConfig> = {}): HysaConfig {
   return {
@@ -170,3 +170,4 @@ describe('9Router vision promotion', () => {
     }
   });
 });
+

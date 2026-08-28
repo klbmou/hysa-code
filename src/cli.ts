@@ -12,6 +12,7 @@ import { fetchOpenRouterModels, filterFreeModels, formatModelsTable } from './ai
 import type { OpenRouterModel } from './ai/openrouter-models.js';
 import { getSettings, updateSettings, updateAgentMode } from './config/settings.js';
 import { createClient, createSingleClient } from './ai/client.js';
+import { getWatchdogInstance } from './core/Watchdog.js';
 import type { AIClient, Message, ToolCall, AIResponse, ToolType, StreamEvent } from './ai/types.js';
 import { classifyTask } from './ai/task-classifier.js';
 import { generatePlan, shouldPlanFor } from './ai/planner.js';
@@ -25,6 +26,7 @@ import { decideProjectMode } from './context/project-router.js';
 import { estimateTokens, truncateMessages } from './context/tokens.js';
 import { buildSystemPrompt, resolvePromptMode } from './prompts/system.js';
 import type { PromptMode } from './prompts/system.js';
+import { appendUiUxSystemPrompt } from './ai/ui-ux-orchestrator.js';
 import { isProtectedFilePath, PROTECTED_FILE_MESSAGE, normalizeToolParams, containsOnlyToolSyntax, hasToolSyntax, stripToolCallBlocks } from './ai/tools.js';
 import { readFile, resolveFileReadPath, isGeneratedOutput, isPathTraversal as isReadPathTraversal } from './files/reader.js';
 import { writeFileWithBackup, previewEdit, summarizeDiff } from './files/writer.js';
@@ -1074,6 +1076,12 @@ async function chatLoop(initialConfig: HysaConfig, initialYolo = false, debugTim
   let client: AIClient;
   try {
     client = createClient(config);
+    const wd = getWatchdogInstance();
+    if (wd) {
+      const st = wd.getStatus();
+      const statusColor = st.overall === 'healthy' ? pc.green : st.overall === 'degraded' ? pc.yellow : pc.red;
+      console.log(statusColor(`  [HA Mode] Status: ${st.overall.toUpperCase()} | Providers: ${st.providers.filter(p => p.status === 'healthy').length}/${st.providers.length} healthy`));
+    }
   } catch (err: unknown) {
     const e = err as Error;
     console.log(pc.red(`Error: ${e.message}`));
@@ -2283,6 +2291,10 @@ async function chatLoop(initialConfig: HysaConfig, initialYolo = false, debugTim
       tree: projectInfo.tree.length < 3000 ? projectInfo.tree : projectInfo.tree.slice(0, 3000) + '\n... (truncated)',
     } : undefined;
     systemPrompt = buildSystemPrompt(promptProjectInfo, currentAgentMode, lightActive, config.currentProvider, resolvedMode, config.userName);
+    systemPrompt = appendUiUxSystemPrompt(systemPrompt, {
+      userText: trimmed,
+      taskKind,
+    });
     recordPromptMode(resolvedMode);
 
     // ── Web search intent detection ────────────────
@@ -2980,6 +2992,9 @@ async function chatLoop(initialConfig: HysaConfig, initialYolo = false, debugTim
 // ── Main CLI ─────────────────────────────────────────────
 
 export async function start(): Promise<void> {
+  const { ensureNinerouterEnvVar } = await import('./ai/ninerouter-orchestrator.js');
+  ensureNinerouterEnvVar();
+
   const program = new Command();
 
   program
@@ -4391,8 +4406,8 @@ export async function start(): Promise<void> {
         return;
       }
       try {
-        const { startWebServer } = await import('./web/server.js');
-        await startWebServer(port);
+        const { startWebServerWithWatchdog } = await import('./web/server.js');
+        await startWebServerWithWatchdog(port);
         const shouldOpen = opts.open !== false;
         if (shouldOpen) {
           const url = `http://localhost:${port}/#/chat`;
@@ -4411,8 +4426,8 @@ export async function start(): Promise<void> {
   // When no arguments (double-click), start web server and open full chat app
   if (process.argv.length <= 2) {
     try {
-      const { startWebServer } = await import('./web/server.js');
-      await startWebServer(8787);
+      const { startWebServerWithWatchdog } = await import('./web/server.js');
+      await startWebServerWithWatchdog(8787);
       const url = 'http://localhost:8787/#/chat';
       try {
         execSync(`start "" "${url}"`, { stdio: 'ignore', timeout: 3000 });

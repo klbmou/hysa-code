@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import * as assert from 'node:assert/strict';
 import { hasVisionCapability, getVisionCapableProviders } from '../src/ai/provider-capabilities.js';
-import { sanitizeMessagesForTextModel, hasImageAttachments, buildVisionMessages, supportsVision } from '../src/web/api.js';
+import { sanitizeMessagesForTextModel, hasImageAttachments, buildVisionMessages, supportsVision } from '../src/web/controllers/chat.controller.js';
 import { CLOUD_FREE_PROVIDERS } from '../src/config/keys.js';
 import { getCandidatesForTask } from '../src/ai/model-registry.js';
 
@@ -141,3 +141,4 @@ describe('vision routing integration', () => {
     assert.equal(hasImageAttachments(undefined), false);
   });
 });
+
