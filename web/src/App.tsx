@@ -526,7 +526,9 @@ function ChatView({ onBack, theme, toggleTheme }) {
 
       {/* 2. Message List */}
       <div className="chat-messages" style={{ flex: 1, width: '100%', maxWidth: '55rem', margin: '0 auto', padding: '1.5rem 1rem', overflowY: 'auto' }}>
-        {messages.map(msg => {
+        {messages
+          .filter(msg => msg && (msg.content === '' || (typeof msg.content === 'string' && msg.content.trim() !== '< >' && msg.content.trim() !== '<>' && msg.content.trim() !== '&lt; &gt;' && msg.content.trim() !== '&lt;&gt;')))
+          .map(msg => {
           if (msg.typewriter && msg.role === 'assistant') {
             return (
               <div key={msg.id} className="msg-row assistant chat-message-fade-in" style={{ display: 'flex', justifyContent: 'flex-start', width: '100%', marginBottom: '1.5rem' }}>
