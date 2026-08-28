@@ -2,31 +2,31 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import MessageBubble from './components/MessageBubble.js';
 
 const COMMANDS = [
-  { cmd: 'hysa chat', desc: 'Start interactive AI session' },
-  { cmd: 'hysa web', desc: 'Launch the Web UI' },
-  { cmd: 'hysa config', desc: 'View or update config' },
-  { cmd: 'hysa providers', desc: 'List available providers' },
-  { cmd: 'hysa doctor', desc: 'Run diagnostics' },
-  { cmd: 'hysa models <provider>', desc: 'List provider models' },
+  { cmd: 'hysa chat', desc: 'Start an interactive terminal coding session' },
+  { cmd: 'hysa web', desc: 'Launch the local web UI in your browser' },
+  { cmd: 'hysa config', desc: 'Configure default models, keys, and settings' },
+  { cmd: 'hysa providers', desc: 'Check and manage available AI providers' },
+  { cmd: 'hysa doctor', desc: 'Run environment health and connection checks' },
+  { cmd: 'hysa models <provider>', desc: 'List supported models for any provider' },
 ];
 
 const FEATURES = [
-  { title: 'Web chat interface', desc: 'Full-featured chat with streaming responses and code diffs.' },
-  { title: 'Source browsing', desc: 'Browse, upload, and manage project files directly from the browser.' },
-  { title: 'Provider routing', desc: 'Bring your own key for OpenRouter, Gemini, Groq, DeepSeek and more.' },
-  { title: 'Terminal CLI', desc: 'Full terminal interface when you prefer speed over visuals.' },
-  { title: 'Image generation', desc: 'Generate and display images inline via the AI provider.' },
-  { title: 'Arabic and English', desc: 'Full bilingual support with proper RTL layout.' },
+  { title: 'Streaming Web Chat', desc: 'Fast, responsive interface with rich markdown formatting, syntax highlighting, and live streaming tokens.' },
+  { title: 'Multi-Provider Flexibility', desc: 'Bring your own API keys for Gemini, OpenRouter, DeepSeek, OpenAI, Groq, or run fully offline with local Ollama.' },
+  { title: 'Context-Aware Assistance', desc: 'Inspects your codebase structure and files to provide deep, accurate project-level insights.' },
+  { title: 'Native Terminal CLI', desc: 'Prefer pure terminal? Run hysa directly in your console with rich interactive menus and fast shortcuts.' },
+  { title: 'Bilingual Arabic & English', desc: 'First-class bilingual support with true bidirectional (RTL) layout and smart language detection.' },
+  { title: 'Safe Tool Execution', desc: 'Review color-coded diffs and confirm file edits or commands before anything touches your system.' },
 ];
 
 const WORKFLOW = [
-  { num: '01', title: 'Chat with your codebase', desc: 'HYSA reads your files to understand the full project context.' },
-  { num: '02', title: 'Review proposed changes', desc: 'See exactly what will change before anything touches your files.' },
-  { num: '03', title: 'Approve or reject', desc: 'Approve and HYSA writes the file. Reject and nothing changes.' },
-  { num: '04', title: 'Run commands safely', desc: 'Tests, linters, and builds -- dangerous commands always ask first.' },
+  { num: '01', title: 'Connect to your project', desc: 'HYSA indexes your workspace structure so every answer is grounded in your actual code.' },
+  { num: '02', title: 'Review proposed diffs', desc: 'Inspect precise line-by-line additions and deletions before making any modifications.' },
+  { num: '03', title: 'Approve with confidence', desc: 'You stay in full control. Accept changes to write them, or reject them with a single click.' },
+  { num: '04', title: 'Execute tools safely', desc: 'Run tests, linters, and builds. Sensitive operations always require your explicit confirmation.' },
 ];
 
-const GREETING = 'HYSA Code initialized. How can I help you with your codebase?';
+const GREETING = 'HYSA Code ready. How can I help you with your codebase today?';
 
 function makeInitMessage(typewriter) {
   return { id: 'init', role: 'assistant', content: GREETING, typewriter: !!typewriter };
@@ -50,14 +50,14 @@ function InstallBlock() {
   const [tab, setTab] = useState('npm');
   const npmCmd = 'npm install -g hysa-code';
   const devCmds = [
-    'git clone https://github.com/klbmou/hysa-code',
+    'git clone https://github.com/klbmou/hysa-code.git',
     'cd hysa-code && npm install && npm run build',
   ];
   return (
     <div className="ed-install-block">
       <div className="ed-install-tabs">
-        <button className={`ed-install-tab${tab === 'npm' ? ' active' : ''}`} onClick={() => setTab('npm')}>Quick install</button>
-        <button className={`ed-install-tab${tab === 'dev' ? ' active' : ''}`} onClick={() => setTab('dev')}>From source</button>
+        <button className={`ed-install-tab${tab === 'npm' ? ' active' : ''}`} onClick={() => setTab('npm')}>Quick install (npm)</button>
+        <button className={`ed-install-tab${tab === 'dev' ? ' active' : ''}`} onClick={() => setTab('dev')}>From source (git)</button>
       </div>
       {tab === 'npm' ? (
         <div className="ed-install-command">
@@ -76,9 +76,14 @@ function InstallBlock() {
           <CopyButton text={devCmds.join(' && ')} />
         </div>
       )}
-      <div className="ed-install-footer">
-        <span className="ed-install-badge">Node.js 18+</span>
-        <span>Requires npm and Node.js 18 or later</span>
+      <div className="ed-install-footer" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+          <span className="ed-install-badge">Node.js 18+</span>
+          <span>Requires npm and Node.js 18 or later</span>
+        </div>
+        <a href="https://github.com/klbmou/hysa-code/releases" target="_blank" rel="noopener noreferrer" style={{ color: '#6366f1', fontSize: '0.85rem', textDecoration: 'underline' }}>
+          Download Windows .exe release &rarr;
+        </a>
       </div>
     </div>
   );
@@ -243,19 +248,23 @@ export default function App() {
       </nav>
       <div className="snap-container">
         <div id="hero" className="section ed-section snap-section" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center' }}>
-          <p className="ed-eyebrow hero-blur-in">HYSA NEURAL CORE v1.0.0</p>
-          <h1 className="ed-heading hero-blur-in-delay-1">Autonomous<br />Context-Aware<br />Architect.</h1>
-          <p className="ed-body hero-blur-in-delay-2" style={{ marginTop: '1rem' }}>Initiate a neural link with your entire codebase. HYSA operates directly<br />on your files, executing intelligent refactors at superhuman speed.</p>
+          <p className="ed-eyebrow hero-blur-in">HYSA CODE &middot; OPEN-SOURCE AI PAIR PROGRAMMER</p>
+          <h1 className="ed-heading hero-blur-in-delay-1">Your AI pair programmer,<br />built for real codebases.</h1>
+          <p className="ed-body hero-blur-in-delay-2" style={{ marginTop: '1rem', maxWidth: '42rem' }}>Understand entire repositories, review precise code diffs, run terminal commands safely, and ship faster with high-performance local &amp; cloud AI.</p>
           <div className="ed-separator hero-blur-in-delay-2" />
-          <div className="ed-cta-row hero-blur-in-delay-3">
+          <div className="ed-cta-row hero-blur-in-delay-3" style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', justifyContent: 'center', alignItems: 'center' }}>
             <button className="ed-cta" onClick={navigateToChat}>Launch Chat</button>
+            <a className="ed-cta-download" href="https://github.com/klbmou/hysa-code/releases" target="_blank" rel="noopener noreferrer" style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', padding: '10px 22px', borderRadius: '100px', background: '#4f46e5', color: '#ffffff', textDecoration: 'none', fontWeight: 600, fontSize: '0.88rem', boxShadow: '0 4px 14px rgba(79, 70, 229, 0.35)', transition: 'all 0.2s ease' }}>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              Download for Windows (.exe)
+            </a>
             <a className="ed-cta-ghost" href="https://github.com/klbmou/hysa-code" target="_blank" rel="noopener noreferrer">View on GitHub &rarr;</a>
           </div>
         </div>
         
         <ScrollScrubSection id="workflow" className="section ed-section snap-section">
-          <p className="ed-eyebrow">SYNAPSE WORKFLOW</p>
-          <h2 className="ed-heading ed-heading-wide">A workflow built for<br />real project work.</h2>
+          <p className="ed-eyebrow">HOW IT WORKS</p>
+          <h2 className="ed-heading ed-heading-wide">Designed for real<br />developer workflows.</h2>
           <div className="ed-workflow">
             {WORKFLOW.map(step => (
               <div key={step.num} className="ed-workflow-step">
@@ -267,8 +276,8 @@ export default function App() {
         </ScrollScrubSection>
         
         <ScrollScrubSection id="features" className="section ed-section snap-section">
-          <p className="ed-eyebrow">QUANTUM FEATURES</p>
-          <h2 className="ed-heading ed-heading-wide">Everything you need<br />for AI-assisted<br />development.</h2>
+          <p className="ed-eyebrow">CAPABILITIES</p>
+          <h2 className="ed-heading ed-heading-wide">Everything you need<br />to build and debug<br />at speed.</h2>
           <div className="ed-feature-grid">
             {FEATURES.map((f, i) => (
               <div key={i} className="ed-feature-item">
@@ -280,8 +289,8 @@ export default function App() {
         </ScrollScrubSection>
         
         <ScrollScrubSection id="cli" className="section ed-section snap-section">
-          <p className="ed-eyebrow">CLI</p>
-          <h2 className="ed-heading ed-heading-wide">Terminal-first<br />when you need it.</h2>
+          <p className="ed-eyebrow">TERMINAL FIRST</p>
+          <h2 className="ed-heading ed-heading-wide">Fast CLI commands<br />right in your console.</h2>
           <div className="ed-command-list">
             {COMMANDS.map(c => (
               <div key={c.cmd} className="ed-command-item">
@@ -293,13 +302,13 @@ export default function App() {
         </ScrollScrubSection>
         
         <ScrollScrubSection id="install" className="section ed-section snap-section">
-          <p className="ed-eyebrow">Install</p>
-          <h2 className="ed-heading ed-heading-wide">Get started in<br />one command.</h2>
+          <p className="ed-eyebrow">GET STARTED</p>
+          <h2 className="ed-heading ed-heading-wide">Install in seconds.</h2>
           <InstallBlock />
         </ScrollScrubSection>
       </div>
       <footer className="ed-footer" style={{ borderTop: '1px solid #E0E0E0' }}>
-        <p>HYSA Code -- open-source AI coding assistant &middot; MIT licensed</p>
+        <p>HYSA Code &mdash; open-source AI pair programmer &middot; MIT licensed</p>
       </footer>
     </div>
   );
@@ -449,13 +458,34 @@ function ChatView({ onBack, theme, toggleTheme }) {
     setIsTyping(true);
     const assistantId = `a-${Date.now()}`;
     setMessages(prev => [...prev, { id: assistantId, role: 'assistant', content: '' }]);
+
     try {
       const res = await fetch('/api/chat/stream', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ messages: updated.map(m => ({ role: m.role, content: m.content })) }),
+        body: JSON.stringify({
+          messages: updated.map(m => ({ role: m.role, content: m.content })),
+          model: model,
+          apiKey: apiKey || undefined,
+        }),
       });
-      const reader = res.body.getReader();
+
+      if (!res.ok) {
+        let serverError = `Server returned HTTP ${res.status} (${res.statusText})`;
+        try {
+          const errData = await res.json();
+          if (errData.error) serverError = errData.error;
+        } catch {
+          const errText = await res.text().catch(() => '');
+          if (errText) serverError += `: ${errText.slice(0, 150)}`;
+        }
+        throw new Error(serverError);
+      }
+
+      const reader = res.body?.getReader();
+      if (!reader) {
+        throw new Error('Response stream is not readable.');
+      }
       const decoder = new TextDecoder();
       let buffer = '';
       let accumulated = '';
@@ -476,11 +506,18 @@ function ChatView({ onBack, theme, toggleTheme }) {
             if (data.type === 'done') {
               setMessages(prev => prev.map(m => m.id === assistantId ? { ...m, content: data.fullText || accumulated } : m));
             }
+            if (data.error) {
+              setMessages(prev => prev.map(m => m.id === assistantId ? { ...m, content: `Error from AI provider: ${data.error}` } : m));
+            }
           } catch {}
         }
       }
     } catch (err: any) {
-      setMessages(prev => prev.map(m => m.id === assistantId ? { ...m, content: 'CRITICAL FAILURE: Neural link severed. Error connecting to AI service.' } : m));
+      const errorMsg = err?.message || 'Network request failed';
+      setMessages(prev => prev.map(m => m.id === assistantId ? {
+        ...m,
+        content: `**Unable to connect to AI service**\n\n*Details:* ${errorMsg}\n\n**Troubleshooting steps:**\n1. Ensure the HYSA backend server is running (\`hysa web\` or \`npm run start\`).\n2. If using Ollama, ensure it is active at \`${ollamaUrl}\` with model \`${model}\` pulled.\n3. If using cloud providers, verify your API Key in **Settings** (top right gear icon).`
+      } : m));
     } finally {
       setIsTyping(false);
     }
@@ -540,14 +577,14 @@ function ChatView({ onBack, theme, toggleTheme }) {
           </div>
         </header>
 
-        <div className="chat-messages">
+        <div className="chat-messages" style={{ width: '100%' }}>
           {messages.map(msg => {
             if (msg.typewriter && msg.role === 'assistant') {
               return (
-                <div key={msg.id} className="msg-row assistant chat-message-fade-in">
-                  <div className="assistant-inner">
-                    <div className="assistant-block">
-                      <div className="assistant-bubble">
+                <div key={msg.id} className="msg-row assistant chat-message-fade-in" style={{ display: 'flex', justifyContent: 'flex-start', width: '100%', marginBottom: '1.5rem' }}>
+                  <div className="assistant-inner" style={{ display: 'flex', gap: '0.75rem', maxWidth: '78%' }}>
+                    <div className="assistant-block" style={{ minWidth: 0 }}>
+                      <div className="assistant-bubble" style={{ display: 'inline-block', maxWidth: '75%', background: 'rgba(30, 41, 59, 0.85)', backdropFilter: 'blur(16px)', border: '1px solid rgba(255, 255, 255, 0.1)', color: '#e2e8f0', padding: '12px 20px', borderRadius: '20px 20px 20px 4px' }}>
                         <div className="assistant-content">
                           <TypewriterText text={msg.content} />
                         </div>
@@ -558,14 +595,14 @@ function ChatView({ onBack, theme, toggleTheme }) {
               );
             }
             return (
-              <div key={msg.id} className="chat-message-fade-in">
+              <div key={msg.id} className="chat-message-fade-in" style={{ width: '100%' }}>
                 <MessageBubble
                   kind={msg.role === 'assistant' ? 'assistant' : 'user'}
                   content={msg.content}
                   streaming={isTyping && msg.role === 'assistant' && msg.content === ''}
                 />
                 {msg.attachments && msg.attachments.length > 0 && (
-                  <div style={{ paddingLeft: '1rem', display: 'flex', gap: '6px', flexWrap: 'wrap', marginBottom: '4px' }}>
+                  <div style={{ paddingLeft: '1rem', display: 'flex', gap: '6px', flexWrap: 'wrap', marginBottom: '4px', justifyContent: msg.role === 'user' ? 'flex-end' : 'flex-start' }}>
                     {msg.attachments.map((f, i) => {
                       if (f.type.startsWith('image/') && f.dataUrl) {
                         return <img key={i} src={f.dataUrl} alt={f.name} style={{ maxWidth: '200px', borderRadius: '12px', border: '1px solid rgba(255,255,255,0.1)' }} />;

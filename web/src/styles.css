@@ -576,14 +576,17 @@ html, body {
 }
 
 .user-bubble {
-  background-color: #111827 !important;
-  color: #F9FAFB !important;
+  background-color: #4f46e5 !important;
+  color: #ffffff !important;
   padding: 12px 16px;
-  border-radius: 24px;
+  border-radius: 20px 20px 4px 20px;
   margin-left: auto;
-  max-width: 75%;
+  width: fit-content !important;
+  max-width: 80%;
   white-space: pre-wrap;
+  word-break: break-word;
   font-weight: 400;
+  display: block;
 }
 
 .assistant-bubble {
@@ -591,9 +594,10 @@ html, body {
   color: #111827 !important;
   border: 1px solid #E5E7EB !important;
   padding: 12px 16px;
-  border-radius: 24px;
+  border-radius: 20px 20px 20px 4px;
   margin-right: auto;
-  max-width: 75%;
+  max-width: 80%;
+  word-break: break-word;
 }
 
 .user-inner {
@@ -601,7 +605,8 @@ html, body {
   flex-direction: column;
   align-items: flex-end;
   gap: 0.5rem;
-  max-width: 75%;
+  max-width: 80%;
+  width: 100%;
 }
 
 .msg-paragraph {
@@ -1783,5 +1788,5 @@ body.dark-theme .assistant-bubble {
 }
 
 /* Forced User Layout Fix */
-.msg-row.user { display: flex !important; justify-content: flex-end !important; width: 100%; margin-bottom: 24px; }
-.msg-row.user .user-bubble { max-width: 70%; word-break: break-word; padding: 12px 20px; border-radius: 20px 20px 4px 20px; background: #4f46e5; color: white; display: inline-block; text-align: left; }
+.msg-row.user { display: flex !important; justify-content: flex-end !important; width: 100% !important; margin-bottom: 1.5rem !important; }
+.msg-row.user .user-bubble { display: block !important; width: fit-content !important; max-width: 80% !important; word-break: break-word; padding: 12px 16px; border-radius: 20px 20px 4px 20px; background: #4f46e5 !important; color: white !important; text-align: left; }

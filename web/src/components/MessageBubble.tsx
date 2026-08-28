@@ -422,13 +422,17 @@ export default function MessageBubble({ kind, content, attachments, onCopy, sour
   }
 
   return (
-    <div className="msg-row user">
-      <div className="user-inner">
-        <div className={`user-bubble${rtl ? ' rtl' : ''}`} dir={rtl ? 'rtl' : 'auto'}>
+    <div className="msg-row user" style={{ display: 'flex', justifyContent: 'flex-end', width: '100%', marginBottom: '1.5rem' }}>
+      <div className="user-inner" style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', maxWidth: '80%', width: '100%' }}>
+        <div
+          className={`user-bubble${rtl ? ' rtl' : ''}`}
+          dir={rtl ? 'rtl' : 'auto'}
+          style={{ display: 'block', width: 'fit-content', maxWidth: '80%', backgroundColor: '#4f46e5', color: 'white', padding: '12px 16px', borderRadius: '20px 20px 4px 20px', wordBreak: 'break-word', whiteSpace: 'pre-wrap' }}
+        >
           {safeContent}
         </div>
         {attachments && attachments.length > 0 && (
-          <div className="attachment-list">
+          <div className="attachment-list" style={{ marginTop: '8px', display: 'flex', flexWrap: 'wrap', gap: '6px', justifyContent: 'flex-end' }}>
             {attachments.map(a => (
               <AttachmentCard key={a.id} attachment={a} />
             ))}
