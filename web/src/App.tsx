@@ -494,187 +494,92 @@ function ChatView({ onBack, theme, toggleTheme }) {
   };
 
   return (
-    <div className="chat-layout">
+    <div className="chat-layout" style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', width: '100%' }}>
       <input ref={fileInputRef} type="file" multiple accept="*/*" style={{ display: 'none' }} onChange={handleFileChange} />
 
-      <div className={`chat-sidebar${isSidebarOpen ? '' : ' closed'}`}>
-        <div className="sidebar-header">
-          <button className="sidebar-new-btn" onClick={startNewChat}>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
-            New Chat
-          </button>
-          
+      {/* 1. Header */}
+      <header className="chat-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '1rem 2rem', borderBottom: '1px solid rgba(255,255,255,0.08)' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+          <span className="chat-header-brand" style={{ fontWeight: 700, fontSize: '1.1rem', letterSpacing: '-0.02em' }}>HYSA Code</span>
+          <span className="chat-status" style={{ fontSize: '0.75rem', opacity: 0.8 }}><span className="chat-status-dot" />Connected</span>
         </div>
-        <div className="sidebar-content">
-          <div style={{ fontSize: '0.7rem', fontWeight: 700, color: '#94a3b8', letterSpacing: '0.1em', textTransform: 'uppercase', margin: '8px 4px 4px' }}>Recent Sessions</div>
-          {history.map(item => (
-            <div key={item.id} className="history-item" onClick={() => restoreSession(item)}>
-              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }}>{item.title}</span>
-              <button className="history-item-del" onClick={e => deleteHistoryItem(item.id, e)} title="Delete session">
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="3 6 5 6 21 6" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></svg>
-              </button>
+        <div className="chat-header-actions" style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+          <button onClick={toggleTheme} style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', display: 'flex', alignItems: 'center' }} title="Toggle theme">
+            {theme === 'light'
+              ? <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" /></svg>
+              : <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="5" /><line x1="12" y1="1" x2="12" y2="3" /><line x1="12" y1="21" x2="12" y2="23" /></svg>
+            }
+          </button>
+          <button className="chat-back-btn" onClick={onBack} style={{ padding: '6px 14px', borderRadius: '100px', border: '1px solid rgba(255,255,255,0.15)', background: 'transparent', color: 'inherit', cursor: 'pointer', fontSize: '0.85rem' }}>&larr; Back</button>
+        </div>
+      </header>
+
+      {/* 2. Message List */}
+      <div className="chat-messages" style={{ flex: 1, width: '100%', maxWidth: '55rem', margin: '0 auto', padding: '1.5rem 1rem', overflowY: 'auto' }}>
+        {messages
+          .filter(msg => {
+            const text = (msg?.content || '').trim();
+            return text !== '< >' && text !== '<>' && text !== '&lt; &gt;' && !text.includes('&lt;&gt;') && !text.includes('< >');
+          })
+          .map(msg => (
+            <div key={msg.id} className="chat-message-fade-in" style={{ width: '100%' }}>
+              <MessageBubble
+                kind={msg.role === 'assistant' ? 'assistant' : 'user'}
+                content={msg.content}
+                streaming={isTyping && msg.role === 'assistant' && msg.content === ''}
+              />
+              {msg.attachments && msg.attachments.length > 0 && (
+                <div style={{ paddingLeft: '1rem', display: 'flex', gap: '6px', flexWrap: 'wrap', marginBottom: '4px', justifyContent: msg.role === 'user' ? 'flex-end' : 'flex-start' }}>
+                  {msg.attachments.map((f, i) => {
+                    if (f.type.startsWith('image/') && f.dataUrl) {
+                      return <img key={i} src={f.dataUrl} alt={f.name} style={{ maxWidth: '200px', borderRadius: '12px', border: '1px solid rgba(255,255,255,0.1)' }} />;
+                    }
+                    return (
+                      <span key={i} className="file-chip" style={{ cursor: 'default' }}>
+                        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /></svg>
+                        {f.name}
+                      </span>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           ))}
-          {history.length === 0 && <div style={{ color: '#94a3b8', fontSize: '0.8rem', padding: '8px 4px' }}>No previous sessions.</div>}
-        </div>
+        <div ref={endRef} />
       </div>
 
-      <div className="chat-main chat-root">
-        <button 
-       onClick={() => setIsSidebarOpen(!isSidebarOpen)}
-       style={{
-         position: 'absolute',
-         left: isSidebarOpen ? '260px' : '10px',
-         top: '50%',
-         transform: 'translateY(-50%)',
-         zIndex: 50,
-         width: '28px',
-         height: '28px',
-         borderRadius: '50%',
-         border: '1px solid var(--border-color, rgba(255,255,255,0.15))',
-         background: 'var(--bg-color, rgba(30, 41, 59, 0.8))',
-         color: 'var(--text-color, #f8fafc)',
-         display: 'flex',
-         alignItems: 'center',
-         justifyContent: 'center',
-         cursor: 'pointer',
-         boxShadow: '0 2px 6px rgba(0,0,0,0.3)',
-         transition: 'all 0.2s ease'
-       }}
-       title={isSidebarOpen ? "Close Sidebar" : "Open Sidebar"}
-     >
-       {isSidebarOpen ? (
-         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><polyline points="15 18 9 12 15 6" /></svg>
-       ) : (
-         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><polyline points="9 18 15 12 9 6" /></svg>
-       )}
-     </button>
-        <header className="chat-header">
-          <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-            
-            <span className="chat-header-brand">HYSA Code</span>
-          </div>
-          <div className="chat-header-actions">
-            <CustomDropdown options={['Dolphin 3', 'DeepSeek', 'Qwen', 'GPT-4o']} value={model} onChange={setModel} />
-            <button onClick={() => setIsSettingsOpen(true)} style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', display: 'flex', alignItems: 'center' }} title="Settings">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" /></svg>
-            </button>
-            <button onClick={toggleTheme} style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', display: 'flex', alignItems: 'center' }} title="Toggle theme">
-              {theme === 'light'
-                ? <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" /></svg>
-                : <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="5" /><line x1="12" y1="1" x2="12" y2="3" /><line x1="12" y1="21" x2="12" y2="23" /></svg>
-              }
-            </button>
-            <span className="chat-status"><span className="chat-status-dot" />Connected</span>
-            <button className="chat-back-btn" onClick={onBack}>&larr; Back</button>
-          </div>
-        </header>
-
-        <div className="chat-messages">
-          {messages.filter(msg => msg && (msg.content === '' || (typeof msg.content === 'string' && msg.content.trim() !== '< >' && msg.content.trim() !== '<>' && msg.content.trim() !== '&lt; &gt;' && msg.content.trim() !== '&lt;&gt;'))).map(msg => {
-            if (msg.typewriter && msg.role === 'assistant') {
-              return (
-                <div key={msg.id} className="msg-row assistant chat-message-fade-in">
-                  <div className="assistant-inner">
-                    <div className="assistant-block">
-                      <div className="assistant-bubble">
-                        <div className="assistant-content">
-                          <TypewriterText text={msg.content} />
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              );
-            }
-            return (
-              <div key={msg.id} className="chat-message-fade-in">
-                <MessageBubble
-                  kind={msg.role === 'assistant' ? 'assistant' : 'user'}
-                  content={msg.content}
-                  streaming={isTyping && msg.role === 'assistant' && msg.content === ''}
-                />
-                {msg.attachments && msg.attachments.length > 0 && (
-                  <div style={{ paddingLeft: '1rem', display: 'flex', gap: '6px', flexWrap: 'wrap', marginBottom: '4px' }}>
-                    {msg.attachments.map((f, i) => {
-                      if (f.type.startsWith('image/') && f.dataUrl) {
-                        return <img key={i} src={f.dataUrl} alt={f.name} style={{ maxWidth: '200px', borderRadius: '12px', border: '1px solid rgba(255,255,255,0.1)' }} />;
-                      }
-                      return (
-                        <span key={i} className="file-chip" style={{ cursor: 'default' }}>
-                          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /></svg>
-                          {f.name}
-                        </span>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            );
-          })}
-          <div ref={endRef} />
+      {/* 3. Input Area */}
+      <div className="chat-input-area" style={{ width: '100%', maxWidth: '55rem', margin: '0 auto', padding: '1rem 1rem 1.5rem' }}>
+        <div className="chat-quick-actions" style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '10px' }}>
+          {['Fix Errors', 'Generate Commit', 'Explain Code', 'Run Tests'].map(action => (
+            <button key={action} onClick={() => handleQuickAction(action)} className="chat-quick-btn">{action}</button>
+          ))}
         </div>
-
-        <div className="chat-input-area">
-          <div className="chat-quick-actions" style={{ maxWidth: '55rem', margin: '0 auto 10px auto', display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-            {['Fix Errors', 'Generate Commit', 'Explain Code', 'Run Tests'].map(action => (
-              <button key={action} onClick={() => handleQuickAction(action)} className="chat-quick-btn">{action}</button>
-            ))}
-          </div>
-          <form className="chat-input-form" onSubmit={handleSend} style={{ flexDirection: 'column', gap: 0, padding: '0.4rem' }}>
-            {attachedFiles.length > 0 && (
-              <div className="file-chips-container" style={{ padding: '4px 8px 8px', margin: 0 }}>
-                {attachedFiles.map((f, i) => <FileChip key={i} file={f} onRemove={() => removeFile(i)} />)}
-              </div>
-            )}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', width: '100%', padding: '0 0.4rem' }}>
-              <button type="button" className="chat-icon-btn" title="Attach file" onClick={() => fileInputRef.current?.click()}>
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" /></svg>
-              </button>
-              <input className="chat-input" type="text" value={input} onChange={e => setInput(e.target.value)} placeholder={isListening ? 'Listening…' : 'Ask HYSA to help with your code…'} />
-              <div className="chat-input-actions">
-                <button type="button" className={`chat-icon-btn${isListening ? ' listening' : ''}`} title={isListening ? 'Stop listening' : 'Voice input'} onClick={handleVoiceToggle}>
-                  {isListening
-                    ? <span className="voice-wave"><span /><span /><span /><span /><span /></span>
-                    : <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" /><path d="M19 10v2a7 7 0 0 1-14 0v-2" /><line x1="12" y1="19" x2="12" y2="22" /></svg>
-                  }
-                </button>
-                <button className="chat-send-btn" type="submit" disabled={isTyping}>
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="22" y1="2" x2="11" y2="13" /><polygon points="22 2 15 22 11 13 2 9 22 2" /></svg>
-                </button>
-              </div>
+        <form className="chat-input-form" onSubmit={handleSend} style={{ flexDirection: 'column', gap: 0, padding: '0.4rem' }}>
+          {attachedFiles.length > 0 && (
+            <div className="file-chips-container" style={{ padding: '4px 8px 8px', margin: 0 }}>
+              {attachedFiles.map((f, i) => <FileChip key={i} file={f} onRemove={() => removeFile(i)} />)}
             </div>
-            
-          </form>
-        </div>
+          )}
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', width: '100%', padding: '0 0.4rem' }}>
+            <button type="button" className="chat-icon-btn" title="Attach file" onClick={() => fileInputRef.current?.click()}>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" /></svg>
+            </button>
+            <input className="chat-input" type="text" value={input} onChange={e => setInput(e.target.value)} placeholder={isListening ? 'Listening…' : 'Ask HYSA to help with your code…'} />
+            <div className="chat-input-actions">
+              <button type="button" className={`chat-icon-btn${isListening ? ' listening' : ''}`} title={isListening ? 'Stop listening' : 'Voice input'} onClick={handleVoiceToggle}>
+                {isListening
+                  ? <span className="voice-wave"><span /><span /><span /><span /><span /></span>
+                  : <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" /><path d="M19 10v2a7 7 0 0 1-14 0v-2" /><line x1="12" y1="19" x2="12" y2="22" /></svg>
+                }
+              </button>
+              <button className="chat-send-btn" type="submit" disabled={isTyping}>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="22" y1="2" x2="11" y2="13" /><polygon points="22 2 15 22 11 13 2 9 22 2" /></svg>
+              </button>
+            </div>
+          </div>
+        </form>
       </div>
-
-      {isSettingsOpen && (
-        <div className="modal-overlay" onClick={() => setIsSettingsOpen(false)}>
-          <div className="modal-content" onClick={e => e.stopPropagation()}>
-            <div className="modal-header">
-              <span className="modal-title">Settings</span>
-              <button className="modal-close" onClick={() => setIsSettingsOpen(false)}>
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
-              </button>
-            </div>
-            <div className="modal-body">
-              <div className="settings-field">
-                <label>Active Model</label>
-                <CustomDropdown options={['Dolphin 3', 'DeepSeek', 'Qwen', 'GPT-4o']} value={model} onChange={setModel} />
-              </div>
-              <div className="settings-field">
-                <label>API Key</label>
-                <input type="password" value={apiKey} onChange={e => setApiKey(e.target.value)} placeholder="sk-..." />
-              </div>
-              <div className="settings-field">
-                <label>Local Ollama URL</label>
-                <input type="text" value={ollamaUrl} onChange={e => setOllamaUrl(e.target.value)} placeholder="http://localhost:11434" />
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
