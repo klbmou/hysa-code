@@ -219,7 +219,7 @@ export default function App() {
     <div>
       <nav className="ed-nav">
         <span className="ed-nav-brand">HYSA Code</span>
-        <ul className="ed-nav-links">
+        <ul className="ed-nav-links" style={{ display: 'flex', alignItems: 'center', gap: '1.25rem', flexWrap: 'nowrap', fontSize: '0.9rem', margin: 0, padding: 0, listStyle: 'none' }}>
           <li><button onClick={() => scrollToSection('workflow')}>How it works</button></li>
           <li><button onClick={() => scrollToSection('features')}>Features</button></li>
           <li><button onClick={() => scrollToSection('cli')}>CLI</button></li>
@@ -507,16 +507,34 @@ function ChatView({ onBack, theme, toggleTheme }) {
 
       <div className="chat-main chat-root">
         <button 
-          className="sidebar-floating-toggle"
-          onClick={() => setIsSidebarOpen(!isSidebarOpen)}
-          title={isSidebarOpen ? "Close sidebar" : "Open sidebar"}
-        >
-          {isSidebarOpen ? (
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><polyline points="15 18 9 12 15 6" /></svg>
-          ) : (
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><polyline points="9 18 15 12 9 6" /></svg>
-          )}
-        </button>
+       onClick={() => setIsSidebarOpen(!isSidebarOpen)}
+       style={{
+         position: 'absolute',
+         left: isSidebarOpen ? '260px' : '10px',
+         top: '50%',
+         transform: 'translateY(-50%)',
+         zIndex: 50,
+         width: '28px',
+         height: '28px',
+         borderRadius: '50%',
+         border: '1px solid var(--border-color, rgba(255,255,255,0.15))',
+         background: 'var(--bg-color, rgba(30, 41, 59, 0.8))',
+         color: 'var(--text-color, #f8fafc)',
+         display: 'flex',
+         alignItems: 'center',
+         justifyContent: 'center',
+         cursor: 'pointer',
+         boxShadow: '0 2px 6px rgba(0,0,0,0.3)',
+         transition: 'all 0.2s ease'
+       }}
+       title={isSidebarOpen ? "Close Sidebar" : "Open Sidebar"}
+     >
+       {isSidebarOpen ? (
+         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><polyline points="15 18 9 12 15 6" /></svg>
+       ) : (
+         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><polyline points="9 18 15 12 9 6" /></svg>
+       )}
+     </button>
         <header className="chat-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
             

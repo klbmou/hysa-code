@@ -1957,3 +1957,18 @@ body:not(.dark-theme) .sidebar-floating-toggle:hover {
 .chat-main.chat-root {
   position: relative;
 }
+
+body:not(.dark-theme) {
+  background-color: #f8fafc !important;
+  color: #0f172a !important;
+}
+body:not(.dark-theme) .ed-nav, 
+body:not(.dark-theme) header {
+  background: rgba(255, 255, 255, 0.85) !important;
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid rgba(0, 0, 0, 0.08) !important;
+}
+body:not(.dark-theme) .ed-nav a, 
+body:not(.dark-theme) .ed-nav button {
+  color: #334155 !important;
+}
