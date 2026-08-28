@@ -360,10 +360,14 @@ function AttachmentCard({ attachment }: { attachment: Attachment }) {
 }
 
 export default function MessageBubble({ kind, content, attachments, onCopy, sourceFiles, streaming, className, sources }: MessageBubbleProps) {
+
+// SURGICAL GUARD: Do not render if the content is the ghost artifact
+const textContent = typeof content === 'string' ? content.trim() : '';
+if (textContent === '< >' || textContent === '<>' || textContent === '&lt; &gt;' || textContent.includes('&lt;&gt;')) {
+    return null; 
+}
+
   const safeContent = content || '';
-  if (!streaming && (!safeContent.trim() || safeContent.trim() === '< >' || safeContent.trim() === '<>' || safeContent.trim() === '&lt; &gt;' || safeContent.trim() === '&lt;&gt;')) {
-    return null;
-  }
   const rtl = hasRtlChars(safeContent);
   const sourceLinks = safeContent ? extractSourceLinks(safeContent) : [];
   const [showSources, setShowSources] = useState(false);

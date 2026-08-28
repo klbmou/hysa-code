@@ -1972,3 +1972,22 @@ body:not(.dark-theme) .ed-nav a,
 body:not(.dark-theme) .ed-nav button {
   color: #334155 !important;
 }
+
+/* Apple-style continuous scroll animation */
+.is-hidden {
+    opacity: 0 !important;
+    filter: blur(16px) !important;
+    transform: translateY(20px) !important;
+    transition: opacity 0.8s cubic-bezier(0.22, 1, 0.36, 1), 
+                filter 0.8s cubic-bezier(0.22, 1, 0.36, 1), 
+                transform 0.8s cubic-bezier(0.22, 1, 0.36, 1) !important;
+}
+
+.is-visible {
+    opacity: 1 !important;
+    filter: blur(0px) !important;
+    transform: translateY(0) !important;
+    transition: opacity 0.8s cubic-bezier(0.22, 1, 0.36, 1), 
+                filter 0.8s cubic-bezier(0.22, 1, 0.36, 1), 
+                transform 0.8s cubic-bezier(0.22, 1, 0.36, 1) !important;
+}

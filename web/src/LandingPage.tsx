@@ -58,17 +58,21 @@ export default function LandingPage() {
       sections.forEach(s => s.classList.add('is-visible'));
       return;
     }
-    const obs = new IntersectionObserver((entries) => {
-      entries.forEach(entry => {
+    const observer = new IntersectionObserver((entries) => {
+    entries.forEach(entry => {
         if (entry.isIntersecting) {
+            // Element entered screen: show it and remove blur
             entry.target.classList.add('is-visible');
-          } else {
+            entry.target.classList.remove('is-hidden');
+        } else {
+            // Element left screen: hide it and apply blur again (FOR SCROLL UP/DOWN)
+            entry.target.classList.add('is-hidden');
             entry.target.classList.remove('is-visible');
-          }
-      });
-    }, { threshold: 0.08 });
-    sections.forEach(s => obs.observe(s));
-    return () => obs.disconnect();
+        }
+    });
+}, { threshold: 0.1 }); // Trigger slightly before it fully appears
+      sections.forEach(s => observer.observe(s));
+      return () => observer.disconnect();
   }, []);
 
   const [rememberKey, setRememberKey] = React.useState(() => {
