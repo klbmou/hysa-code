@@ -61,9 +61,10 @@ export default function LandingPage() {
     const obs = new IntersectionObserver((entries) => {
       entries.forEach(entry => {
         if (entry.isIntersecting) {
-          entry.target.classList.add('is-visible');
-          obs.unobserve(entry.target);
-        }
+            entry.target.classList.add('is-visible');
+          } else {
+            entry.target.classList.remove('is-visible');
+          }
       });
     }, { threshold: 0.08 });
     sections.forEach(s => obs.observe(s));

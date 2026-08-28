@@ -361,7 +361,7 @@ function AttachmentCard({ attachment }: { attachment: Attachment }) {
 
 export default function MessageBubble({ kind, content, attachments, onCopy, sourceFiles, streaming, className, sources }: MessageBubbleProps) {
   const safeContent = content || '';
-  if (!streaming && (safeContent.trim() === '< >' || safeContent.trim() === '<>' || safeContent.trim() === '&lt; &gt;' || safeContent.trim() === '&lt;&gt;')) {
+  if (!streaming && (!safeContent.trim() || safeContent.trim() === '< >' || safeContent.trim() === '<>' || safeContent.trim() === '&lt; &gt;' || safeContent.trim() === '&lt;&gt;')) {
     return null;
   }
   const rtl = hasRtlChars(safeContent);
