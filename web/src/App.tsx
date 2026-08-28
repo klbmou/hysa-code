@@ -53,14 +53,15 @@ function InstallBlock() {
     'git clone https://github.com/klbmou/hysa-code.git',
     'cd hysa-code && npm install && npm run build',
   ];
+  const directExeUrl = 'https://github.com/klbmou/hysa-code/releases/download/v2.0.0/HYSA%20Code%20Setup%202.0.0.exe';
   return (
-    <div className="ed-install-block">
-      <div className="ed-install-tabs">
+    <div className="ed-install-block" style={{ borderRadius: '24px', overflow: 'hidden', border: '1px solid rgba(255, 255, 255, 0.1)', maxWidth: '640px', width: '100%', margin: '0 auto', textAlign: 'center' }}>
+      <div className="ed-install-tabs" style={{ display: 'flex', justifyContent: 'center' }}>
         <button className={`ed-install-tab${tab === 'npm' ? ' active' : ''}`} onClick={() => setTab('npm')}>Quick install (npm)</button>
         <button className={`ed-install-tab${tab === 'dev' ? ' active' : ''}`} onClick={() => setTab('dev')}>From source (git)</button>
       </div>
       {tab === 'npm' ? (
-        <div className="ed-install-command">
+        <div className="ed-install-command" style={{ justifyContent: 'center' }}>
           <span className="ed-install-prompt">$</span>
           <span className="ed-install-text">{npmCmd}</span>
           <CopyButton text={npmCmd} />
@@ -68,21 +69,42 @@ function InstallBlock() {
       ) : (
         <div>
           {devCmds.map((cmd, i) => (
-            <div key={i} className="ed-install-command" style={{ borderTop: i > 0 ? 'none' : undefined }}>
+            <div key={i} className="ed-install-command" style={{ borderTop: i > 0 ? 'none' : undefined, justifyContent: 'center' }}>
               <span className="ed-install-prompt">$</span>
               <span className="ed-install-text">{cmd}</span>
             </div>
           ))}
-          <CopyButton text={devCmds.join(' && ')} />
+          <div style={{ padding: '8px 0', display: 'flex', justifyContent: 'center' }}>
+            <CopyButton text={devCmds.join(' && ')} />
+          </div>
         </div>
       )}
-      <div className="ed-install-footer" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+      <div className="ed-install-footer" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '8px', padding: '16px 20px', borderTop: '1px solid rgba(255, 255, 255, 0.08)' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', justifyContent: 'center', fontSize: '0.85rem' }}>
           <span className="ed-install-badge">Node.js 18+</span>
           <span>Requires npm and Node.js 18 or later</span>
         </div>
-        <a href="https://github.com/klbmou/hysa-code/releases" target="_blank" rel="noopener noreferrer" style={{ color: '#6366f1', fontSize: '0.85rem', textDecoration: 'underline' }}>
-          Download Windows .exe release &rarr;
+        <a
+          href={directExeUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          style={{
+            padding: '8px 16px',
+            borderRadius: '9999px',
+            background: 'rgba(99, 102, 241, 0.1)',
+            color: '#818cf8',
+            textDecoration: 'none',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '6px',
+            marginTop: '10px',
+            transition: 'all 0.3s ease',
+            fontSize: '0.85rem',
+            fontWeight: 500,
+          }}
+        >
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          Download Windows .exe (Direct)
         </a>
       </div>
     </div>
@@ -254,7 +276,7 @@ export default function App() {
           <div className="ed-separator hero-blur-in-delay-2" />
           <div className="ed-cta-row hero-blur-in-delay-3" style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', justifyContent: 'center', alignItems: 'center' }}>
             <button className="ed-cta" onClick={navigateToChat}>Launch Chat</button>
-            <a className="ed-cta-download" href="https://github.com/klbmou/hysa-code/releases" target="_blank" rel="noopener noreferrer" style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', padding: '10px 22px', borderRadius: '100px', background: '#4f46e5', color: '#ffffff', textDecoration: 'none', fontWeight: 600, fontSize: '0.88rem', boxShadow: '0 4px 14px rgba(79, 70, 229, 0.35)', transition: 'all 0.2s ease' }}>
+            <a className="ed-cta-download" href="https://github.com/klbmou/hysa-code/releases/download/v2.0.0/HYSA%20Code%20Setup%202.0.0.exe" target="_blank" rel="noopener noreferrer" style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', padding: '10px 22px', borderRadius: '100px', background: '#4f46e5', color: '#ffffff', textDecoration: 'none', fontWeight: 600, fontSize: '0.88rem', boxShadow: '0 4px 14px rgba(79, 70, 229, 0.35)', transition: 'all 0.2s ease' }}>
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
               Download for Windows (.exe)
             </a>

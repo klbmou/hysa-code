@@ -1686,13 +1686,17 @@ body.dark-theme .file-chip {
   40% { transform: translateY(-10px); }
   60% { transform: translateY(-5px); }
 }
-.bouncing-arrow {
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  padding: 20px 0;
-  color: #9CA3AF;
-  animation: bounceDown 2s infinite;
+.bouncing-arrow,
+[class*="bouncing-arrow"],
+[class*="floating-arrow"] {
+  display: none !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+  height: 0 !important;
+  width: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  overflow: hidden !important;
 }
 
 
@@ -1790,3 +1794,98 @@ body.dark-theme .assistant-bubble {
 /* Forced User Layout Fix */
 .msg-row.user { display: flex !important; justify-content: flex-end !important; width: 100% !important; margin-bottom: 1.5rem !important; }
 .msg-row.user .user-bubble { display: block !important; width: fit-content !important; max-width: 80% !important; word-break: break-word; padding: 12px 16px; border-radius: 20px 20px 4px 20px; background: #4f46e5 !important; color: white !important; text-align: left; }
+
+/* Symmetrical Install Block */
+.ed-install-block {
+  border-radius: 24px !important;
+  overflow: hidden !important;
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+  background: rgba(15, 23, 42, 0.6) !important;
+  backdrop-filter: blur(20px) !important;
+  -webkit-backdrop-filter: blur(20px) !important;
+  max-width: 640px !important;
+  width: 100% !important;
+  margin: 0 auto !important;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.2) !important;
+}
+
+.ed-install-tabs {
+  display: flex !important;
+  justify-content: center !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08) !important;
+  background: rgba(0, 0, 0, 0.2) !important;
+}
+
+.ed-install-tab {
+  padding: 12px 24px !important;
+  font-size: 0.85rem !important;
+  font-weight: 500 !important;
+  background: transparent !important;
+  border: none !important;
+  color: #94a3b8 !important;
+  cursor: pointer !important;
+  transition: all 0.2s ease !important;
+}
+
+.ed-install-tab.active {
+  color: #ffffff !important;
+  border-bottom: 2px solid #6366f1 !important;
+  background: rgba(99, 102, 241, 0.08) !important;
+}
+
+.ed-install-command {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 12px !important;
+  padding: 20px 24px !important;
+  font-family: 'SF Mono', 'Fira Code', 'Consolas', monospace !important;
+  font-size: 0.95rem !important;
+}
+
+.ed-install-prompt {
+  color: #6366f1 !important;
+  font-weight: 600 !important;
+}
+
+.ed-install-text {
+  color: #f1f5f9 !important;
+}
+
+.ed-install-copy {
+  padding: 4px 12px !important;
+  border-radius: 9999px !important;
+  border: 1px solid rgba(255, 255, 255, 0.15) !important;
+  background: rgba(255, 255, 255, 0.06) !important;
+  color: #cbd5e1 !important;
+  font-size: 0.75rem !important;
+  cursor: pointer !important;
+  transition: all 0.2s ease !important;
+}
+
+.ed-install-copy:hover {
+  background: rgba(255, 255, 255, 0.12) !important;
+  color: #ffffff !important;
+}
+
+.ed-install-footer {
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 8px !important;
+  padding: 16px 20px !important;
+  border-top: 1px solid rgba(255, 255, 255, 0.08) !important;
+  font-size: 0.8rem !important;
+  color: #94a3b8 !important;
+}
+
+.ed-install-badge {
+  padding: 2px 8px !important;
+  border-radius: 9999px !important;
+  background: rgba(99, 102, 241, 0.15) !important;
+  color: #818cf8 !important;
+  font-size: 0.72rem !important;
+  font-weight: 600 !important;
+}
+
