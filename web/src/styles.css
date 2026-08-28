@@ -1889,3 +1889,23 @@ body.dark-theme .assistant-bubble {
   font-weight: 600 !important;
 }
 
+/* Hard suppression of all leftover sidebar or floating arrow artifacts */
+.chat-sidebar,
+.sidebar-header,
+.sidebar-content,
+.sidebar-close-btn,
+.sidebar-new-btn,
+.bouncing-arrow,
+[class*="bouncing-arrow"],
+[class*="floating-arrow"],
+[class*="scroll-to-bottom"] {
+  display: none !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+  height: 0 !important;
+  width: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  overflow: hidden !important;
+}
+
