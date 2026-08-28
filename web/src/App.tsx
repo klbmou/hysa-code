@@ -2,31 +2,31 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import MessageBubble from './components/MessageBubble.js';
 
 const COMMANDS = [
-  { cmd: 'hysa chat', desc: 'Start an interactive terminal coding session' },
-  { cmd: 'hysa web', desc: 'Launch the local web UI in your browser' },
-  { cmd: 'hysa config', desc: 'Configure default models, keys, and settings' },
-  { cmd: 'hysa providers', desc: 'Check and manage available AI providers' },
-  { cmd: 'hysa doctor', desc: 'Run environment health and connection checks' },
-  { cmd: 'hysa models <provider>', desc: 'List supported models for any provider' },
+  { cmd: 'hysa chat', desc: 'Start interactive AI session' },
+  { cmd: 'hysa web', desc: 'Launch the Web UI' },
+  { cmd: 'hysa config', desc: 'View or update config' },
+  { cmd: 'hysa providers', desc: 'List available providers' },
+  { cmd: 'hysa doctor', desc: 'Run diagnostics' },
+  { cmd: 'hysa models <provider>', desc: 'List provider models' },
 ];
 
 const FEATURES = [
-  { title: 'Streaming Web Chat', desc: 'Fast, responsive interface with rich markdown formatting, syntax highlighting, and live streaming tokens.' },
-  { title: 'Multi-Provider Flexibility', desc: 'Bring your own API keys for Gemini, OpenRouter, DeepSeek, OpenAI, Groq, or run fully offline with local Ollama.' },
-  { title: 'Context-Aware Assistance', desc: 'Inspects your codebase structure and files to provide deep, accurate project-level insights.' },
-  { title: 'Native Terminal CLI', desc: 'Prefer pure terminal? Run hysa directly in your console with rich interactive menus and fast shortcuts.' },
-  { title: 'Bilingual Arabic & English', desc: 'First-class bilingual support with true bidirectional (RTL) layout and smart language detection.' },
-  { title: 'Safe Tool Execution', desc: 'Review color-coded diffs and confirm file edits or commands before anything touches your system.' },
+  { title: 'Web chat interface', desc: 'Full-featured chat with streaming responses and code diffs.' },
+  { title: 'Source browsing', desc: 'Browse, upload, and manage project files directly from the browser.' },
+  { title: 'Provider routing', desc: 'Bring your own key for OpenRouter, Gemini, Groq, DeepSeek and more.' },
+  { title: 'Terminal CLI', desc: 'Full terminal interface when you prefer speed over visuals.' },
+  { title: 'Image generation', desc: 'Generate and display images inline via the AI provider.' },
+  { title: 'Arabic and English', desc: 'Full bilingual support with proper RTL layout.' },
 ];
 
 const WORKFLOW = [
-  { num: '01', title: 'Connect to your project', desc: 'HYSA indexes your workspace structure so every answer is grounded in your actual code.' },
-  { num: '02', title: 'Review proposed diffs', desc: 'Inspect precise line-by-line additions and deletions before making any modifications.' },
-  { num: '03', title: 'Approve with confidence', desc: 'You stay in full control. Accept changes to write them, or reject them with a single click.' },
-  { num: '04', title: 'Execute tools safely', desc: 'Run tests, linters, and builds. Sensitive operations always require your explicit confirmation.' },
+  { num: '01', title: 'Chat with your codebase', desc: 'HYSA reads your files to understand the full project context.' },
+  { num: '02', title: 'Review proposed changes', desc: 'See exactly what will change before anything touches your files.' },
+  { num: '03', title: 'Approve or reject', desc: 'Approve and HYSA writes the file. Reject and nothing changes.' },
+  { num: '04', title: 'Run commands safely', desc: 'Tests, linters, and builds -- dangerous commands always ask first.' },
 ];
 
-const GREETING = 'HYSA Code ready. How can I help you with your codebase today?';
+const GREETING = 'HYSA Code initialized. How can I help you with your codebase?';
 
 function makeInitMessage(typewriter) {
   return { id: 'init', role: 'assistant', content: GREETING, typewriter: !!typewriter };
@@ -50,18 +50,17 @@ function InstallBlock() {
   const [tab, setTab] = useState('npm');
   const npmCmd = 'npm install -g hysa-code';
   const devCmds = [
-    'git clone https://github.com/klbmou/hysa-code.git',
+    'git clone https://github.com/klbmou/hysa-code',
     'cd hysa-code && npm install && npm run build',
   ];
-  const directExeUrl = '/hysa-setup.exe';
   return (
-    <div className="ed-install-block" style={{ borderRadius: '24px', overflow: 'hidden', border: '1px solid rgba(255, 255, 255, 0.1)', maxWidth: '640px', width: '100%', margin: '0 auto', textAlign: 'center' }}>
-      <div className="ed-install-tabs" style={{ display: 'flex', justifyContent: 'center' }}>
-        <button className={`ed-install-tab${tab === 'npm' ? ' active' : ''}`} onClick={() => setTab('npm')}>Quick install (npm)</button>
-        <button className={`ed-install-tab${tab === 'dev' ? ' active' : ''}`} onClick={() => setTab('dev')}>From source (git)</button>
+    <div className="ed-install-block">
+      <div className="ed-install-tabs">
+        <button className={`ed-install-tab${tab === 'npm' ? ' active' : ''}`} onClick={() => setTab('npm')}>Quick install</button>
+        <button className={`ed-install-tab${tab === 'dev' ? ' active' : ''}`} onClick={() => setTab('dev')}>From source</button>
       </div>
       {tab === 'npm' ? (
-        <div className="ed-install-command" style={{ justifyContent: 'center' }}>
+        <div className="ed-install-command">
           <span className="ed-install-prompt">$</span>
           <span className="ed-install-text">{npmCmd}</span>
           <CopyButton text={npmCmd} />
@@ -69,43 +68,17 @@ function InstallBlock() {
       ) : (
         <div>
           {devCmds.map((cmd, i) => (
-            <div key={i} className="ed-install-command" style={{ borderTop: i > 0 ? 'none' : undefined, justifyContent: 'center' }}>
+            <div key={i} className="ed-install-command" style={{ borderTop: i > 0 ? 'none' : undefined }}>
               <span className="ed-install-prompt">$</span>
               <span className="ed-install-text">{cmd}</span>
             </div>
           ))}
-          <div style={{ padding: '8px 0', display: 'flex', justifyContent: 'center' }}>
-            <CopyButton text={devCmds.join(' && ')} />
-          </div>
+          <CopyButton text={devCmds.join(' && ')} />
         </div>
       )}
-      <div className="ed-install-footer" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '8px', padding: '16px 20px', borderTop: '1px solid rgba(255, 255, 255, 0.08)' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', justifyContent: 'center', fontSize: '0.85rem' }}>
-          <span className="ed-install-badge">Node.js 18+</span>
-          <span>Requires npm and Node.js 18 or later</span>
-        </div>
-        <a
-          href={directExeUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          style={{
-            padding: '8px 16px',
-            borderRadius: '9999px',
-            background: 'rgba(99, 102, 241, 0.1)',
-            color: '#818cf8',
-            textDecoration: 'none',
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '6px',
-            marginTop: '10px',
-            transition: 'all 0.3s ease',
-            fontSize: '0.85rem',
-            fontWeight: 500,
-          }}
-        >
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-          Download Windows .exe (Direct)
-        </a>
+      <div className="ed-install-footer">
+        <span className="ed-install-badge">Node.js 18+</span>
+        <span>Requires npm and Node.js 18 or later</span>
       </div>
     </div>
   );
@@ -171,52 +144,45 @@ function FileChip({ file, onRemove }) {
 }
 
 
+function BouncingArrow() {
+  return (
+    <div className="bouncing-arrow">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <line x1="12" y1="5" x2="12" y2="19"></line>
+        <polyline points="19 12 12 19 5 12"></polyline>
+      </svg>
+    </div>
+  );
+}
 
-
-function ScrollScrubSection({ children, id, className }: { children: React.ReactNode, id: string, className?: string }) {
+function FadeInSection({ children, id, className }: { children: React.ReactNode, id: string, className?: string }) {
+  const [isVisible, setVisible] = useState(false);
   const domRef = useRef<HTMLDivElement>(null);
-  
+
   useEffect(() => {
-    const handleScroll = () => {
-      if (!domRef.current) return;
-      const rect = domRef.current.getBoundingClientRect();
-      const windowHeight = window.innerHeight;
-      
-      // Calculate progress: 0 when entering bottom, 0.5 at center, 1 when leaving top
-      let progress = (windowHeight - rect.top) / (windowHeight + rect.height);
-      progress = Math.max(0, Math.min(1, progress));
-      
-      // Map progress to an animation state (0 to 1 to 0)
-      // 0.2 to 0.8 is the "fully visible" zone
-      let visualState = 0;
-      if (progress > 0.15 && progress < 0.85) {
-        visualState = 1;
-      } else if (progress <= 0.15) {
-        visualState = progress / 0.15; // fade in from bottom
-      } else if (progress >= 0.85) {
-        visualState = 1 - ((progress - 0.85) / 0.15); // fade out to top
-      }
-      
-      domRef.current.style.setProperty('--scrub', visualState.toString());
-    };
-    
-    window.addEventListener('scroll', handleScroll, { passive: true });
-    handleScroll(); // init
-    return () => window.removeEventListener('scroll', handleScroll);
+    const observer = new IntersectionObserver(entries => {
+      entries.forEach(entry => {
+        if (entry.isIntersecting) {
+          setVisible(true);
+          observer.unobserve(entry.target);
+        }
+      });
+    });
+    if (domRef.current) observer.observe(domRef.current);
+    return () => observer.disconnect();
   }, []);
 
   return (
     <div
       id={id}
-      className={`${className || ''} scroll-scrub-section`}
+      className={`${className || ''} ${isVisible ? 'hero-blur-in' : 'opacity-0'}`}
       ref={domRef}
-      style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center', padding: '100px 20px' }}
+      style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center' }}
     >
       {children}
     </div>
   );
 }
-
 
 export default function App() {
   const [view, setView] = useState('chat');
@@ -270,23 +236,19 @@ export default function App() {
       </nav>
       <div className="snap-container">
         <div id="hero" className="section ed-section snap-section" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center' }}>
-          <p className="ed-eyebrow hero-blur-in">HYSA CODE &middot; OPEN-SOURCE AI PAIR PROGRAMMER</p>
-          <h1 className="ed-heading hero-blur-in-delay-1">Your AI pair programmer,<br />built for real codebases.</h1>
-          <p className="ed-body hero-blur-in-delay-2" style={{ marginTop: '1rem', maxWidth: '42rem' }}>Understand entire repositories, review precise code diffs, run terminal commands safely, and ship faster with high-performance local &amp; cloud AI.</p>
+          <p className="ed-eyebrow hero-blur-in">HYSA Code v1.0.0</p>
+          <h1 className="ed-heading hero-blur-in-delay-1">An AI coding<br />assistant that<br />edits your files.</h1>
+          <p className="ed-body hero-blur-in-delay-2" style={{ marginTop: '1rem' }}>Chat with your codebase from the terminal or browser. HYSA reads files, proposes changes, and writes edits -- all with your approval.</p>
           <div className="ed-separator hero-blur-in-delay-2" />
-          <div className="ed-cta-row hero-blur-in-delay-3" style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', justifyContent: 'center', alignItems: 'center' }}>
+          <div className="ed-cta-row hero-blur-in-delay-3">
             <button className="ed-cta" onClick={navigateToChat}>Launch Chat</button>
-            <a className="ed-cta-download" href="/hysa-setup.exe" download="HYSA Code Setup 2.0.0.exe" style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', padding: '10px 22px', borderRadius: '100px', background: '#4f46e5', color: '#ffffff', textDecoration: 'none', fontWeight: 600, fontSize: '0.88rem', boxShadow: '0 4px 14px rgba(79, 70, 229, 0.35)', transition: 'all 0.2s ease' }}>
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-              Download for Windows (.exe)
-            </a>
             <a className="ed-cta-ghost" href="https://github.com/klbmou/hysa-code" target="_blank" rel="noopener noreferrer">View on GitHub &rarr;</a>
           </div>
         </div>
-        
-        <ScrollScrubSection id="workflow" className="section ed-section snap-section">
-          <p className="ed-eyebrow">HOW IT WORKS</p>
-          <h2 className="ed-heading ed-heading-wide">Designed for real<br />developer workflows.</h2>
+        <BouncingArrow />
+        <FadeInSection id="workflow" className="section ed-section snap-section">
+          <p className="ed-eyebrow">Workflow</p>
+          <h2 className="ed-heading ed-heading-wide">A workflow built for<br />real project work.</h2>
           <div className="ed-workflow">
             {WORKFLOW.map(step => (
               <div key={step.num} className="ed-workflow-step">
@@ -295,11 +257,11 @@ export default function App() {
               </div>
             ))}
           </div>
-        </ScrollScrubSection>
-        
-        <ScrollScrubSection id="features" className="section ed-section snap-section">
-          <p className="ed-eyebrow">CAPABILITIES</p>
-          <h2 className="ed-heading ed-heading-wide">Everything you need<br />to build and debug<br />at speed.</h2>
+        </FadeInSection>
+        <BouncingArrow />
+        <FadeInSection id="features" className="section ed-section snap-section">
+          <p className="ed-eyebrow">Features</p>
+          <h2 className="ed-heading ed-heading-wide">Everything you need<br />for AI-assisted<br />development.</h2>
           <div className="ed-feature-grid">
             {FEATURES.map((f, i) => (
               <div key={i} className="ed-feature-item">
@@ -308,11 +270,11 @@ export default function App() {
               </div>
             ))}
           </div>
-        </ScrollScrubSection>
-        
-        <ScrollScrubSection id="cli" className="section ed-section snap-section">
-          <p className="ed-eyebrow">TERMINAL FIRST</p>
-          <h2 className="ed-heading ed-heading-wide">Fast CLI commands<br />right in your console.</h2>
+        </FadeInSection>
+        <BouncingArrow />
+        <FadeInSection id="cli" className="section ed-section snap-section">
+          <p className="ed-eyebrow">CLI</p>
+          <h2 className="ed-heading ed-heading-wide">Terminal-first<br />when you need it.</h2>
           <div className="ed-command-list">
             {COMMANDS.map(c => (
               <div key={c.cmd} className="ed-command-item">
@@ -321,16 +283,16 @@ export default function App() {
               </div>
             ))}
           </div>
-        </ScrollScrubSection>
-        
-        <ScrollScrubSection id="install" className="section ed-section snap-section">
-          <p className="ed-eyebrow">GET STARTED</p>
-          <h2 className="ed-heading ed-heading-wide">Install in seconds.</h2>
+        </FadeInSection>
+        <BouncingArrow />
+        <FadeInSection id="install" className="section ed-section snap-section">
+          <p className="ed-eyebrow">Install</p>
+          <h2 className="ed-heading ed-heading-wide">Get started in<br />one command.</h2>
           <InstallBlock />
-        </ScrollScrubSection>
+        </FadeInSection>
       </div>
       <footer className="ed-footer" style={{ borderTop: '1px solid #E0E0E0' }}>
-        <p>HYSA Code &mdash; open-source AI pair programmer &middot; MIT licensed</p>
+        <p>HYSA Code -- open-source AI coding assistant &middot; MIT licensed</p>
       </footer>
     </div>
   );
@@ -341,18 +303,39 @@ function ChatView({ onBack, theme, toggleTheme }) {
   const [input, setInput] = useState('');
   const [isTyping, setIsTyping] = useState(false);
   const [attachedFiles, setAttachedFiles] = useState([]);
+  const [isSidebarOpen, setIsSidebarOpen] = useState(true);
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [model, setModel] = useState(() => localStorage.getItem('aiModel') || 'Dolphin 3');
+  const [ollamaUrl, setOllamaUrl] = useState(() => localStorage.getItem('ollamaUrl') || 'http://localhost:11434');
+  const [apiKey, setApiKey] = useState(() => localStorage.getItem('apiKey') || '');
+  const [history, setHistory] = useState(() => {
+    try {
+      const saved = localStorage.getItem('chatSessions');
+      if (saved) return JSON.parse(saved);
+    } catch {}
+    return [
+      { id: '1', title: 'Refactor LandingPage.tsx', messages: [makeInitMessage()] },
+      { id: '2', title: 'Debug memory leak', messages: [makeInitMessage()] },
+    ];
+  });
   const [isListening, setIsListening] = useState(false);
   const recognitionRef = useRef(null);
   const fileInputRef = useRef(null);
   const endRef = useRef(null);
 
+  useEffect(() => { localStorage.setItem('aiModel', model); }, [model]);
+  useEffect(() => { localStorage.setItem('ollamaUrl', ollamaUrl); }, [ollamaUrl]);
+  useEffect(() => { localStorage.setItem('apiKey', apiKey); }, [apiKey]);
+  useEffect(() => {
+    try { localStorage.setItem('chatSessions', JSON.stringify(history)); } catch {}
+  }, [history]);
   useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages, isTyping]);
 
   const handleFileChange = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
     const processed = await Promise.all(files.map(async f => {
       if (f.type.startsWith('image/')) {
-        return new Promise<any>((resolve) => {
+        return new Promise<AttachedFile>((resolve) => {
           const reader = new FileReader();
           reader.onload = (ev) => resolve({ name: f.name, size: f.size, type: f.type, dataUrl: ev.target?.result as string });
           reader.readAsDataURL(f);
@@ -429,6 +412,25 @@ function ChatView({ onBack, theme, toggleTheme }) {
     setInput(map[action] || action);
   }, []);
 
+  const startNewChat = useCallback(() => {
+    const title = messages.find(m => m.role === 'user')?.content?.slice(0, 45) || 'Untitled session';
+    if (messages.length > 1) {
+      setHistory(prev => [{ id: String(Date.now()), title, messages }, ...prev].slice(0, 30));
+    }
+    setMessages([makeInitMessage(true)]);
+    setAttachedFiles([]);
+    setInput('');
+  }, [messages]);
+
+  const restoreSession = useCallback((session) => {
+    setMessages(session.messages.length ? session.messages : [makeInitMessage()]);
+  }, []);
+
+  const deleteHistoryItem = useCallback((id, e) => {
+    e.stopPropagation();
+    setHistory(prev => prev.filter(h => h.id !== id));
+  }, []);
+
   const handleSend = async (e) => {
     e.preventDefault();
     if (!input.trim() && attachedFiles.length === 0) return;
@@ -440,32 +442,13 @@ function ChatView({ onBack, theme, toggleTheme }) {
     setIsTyping(true);
     const assistantId = `a-${Date.now()}`;
     setMessages(prev => [...prev, { id: assistantId, role: 'assistant', content: '' }]);
-
     try {
       const res = await fetch('/api/chat/stream', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          messages: updated.map(m => ({ role: m.role, content: m.content })),
-        }),
+        body: JSON.stringify({ messages: updated.map(m => ({ role: m.role, content: m.content })) }),
       });
-
-      if (!res.ok) {
-        let serverError = `Server returned HTTP ${res.status} (${res.statusText})`;
-        try {
-          const errData = await res.json();
-          if (errData.error) serverError = errData.error;
-        } catch {
-          const errText = await res.text().catch(() => '');
-          if (errText) serverError += `: ${errText.slice(0, 150)}`;
-        }
-        throw new Error(serverError);
-      }
-
-      const reader = res.body?.getReader();
-      if (!reader) {
-        throw new Error('Response stream is not readable.');
-      }
+      const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let buffer = '';
       let accumulated = '';
@@ -486,124 +469,180 @@ function ChatView({ onBack, theme, toggleTheme }) {
             if (data.type === 'done') {
               setMessages(prev => prev.map(m => m.id === assistantId ? { ...m, content: data.fullText || accumulated } : m));
             }
-            if (data.error) {
-              setMessages(prev => prev.map(m => m.id === assistantId ? { ...m, content: `Error from AI provider: ${data.error}` } : m));
-            }
           } catch {}
         }
       }
     } catch (err: any) {
-      const errorMsg = err?.message || 'Network request failed';
-      setMessages(prev => prev.map(m => m.id === assistantId ? {
-        ...m,
-        content: `**Unable to connect to AI service**\n\n*Details:* ${errorMsg}\n\n**Troubleshooting steps:**\n1. Ensure the HYSA backend server is running (\`hysa web\` or \`npm run start\`).\n2. Make sure your AI provider is reachable.`
-      } : m));
+      setMessages(prev => prev.map(m => m.id === assistantId ? { ...m, content: 'Error connecting to AI service. ' + err.message } : m));
     } finally {
       setIsTyping(false);
     }
   };
 
   return (
-    <div className="chat-layout" style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', width: '100%' }}>
+    <div className="chat-layout">
       <input ref={fileInputRef} type="file" multiple accept="*/*" style={{ display: 'none' }} onChange={handleFileChange} />
 
-      {/* 1. Chat Header */}
-      <header className="chat-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '1rem 2rem', borderBottom: '1px solid rgba(255,255,255,0.08)' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-          <span className="chat-header-brand" style={{ fontWeight: 700, fontSize: '1.1rem', letterSpacing: '-0.02em' }}>HYSA Code</span>
-          <span className="chat-status" style={{ fontSize: '0.75rem', opacity: 0.8 }}><span className="chat-status-dot" />Connected</span>
-        </div>
-        <div className="chat-header-actions" style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-          <button onClick={toggleTheme} style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', display: 'flex', alignItems: 'center' }} title="Toggle theme">
-            {theme === 'light'
-              ? <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" /></svg>
-              : <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="5" /><line x1="12" y1="1" x2="12" y2="3" /><line x1="12" y1="21" x2="12" y2="23" /></svg>
-            }
+      <div className={`chat-sidebar${isSidebarOpen ? '' : ' closed'}`}>
+        <div className="sidebar-header">
+          <button className="sidebar-new-btn" onClick={startNewChat}>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" /></svg>
+            New Chat
           </button>
-          <button className="chat-back-btn" onClick={onBack} style={{ padding: '6px 14px', borderRadius: '100px', border: '1px solid rgba(255,255,255,0.15)', background: 'transparent', color: 'inherit', cursor: 'pointer', fontSize: '0.85rem' }}>&larr; Back</button>
+          
         </div>
-      </header>
+        <div className="sidebar-content">
+          <div style={{ fontSize: '0.7rem', fontWeight: 700, color: '#94a3b8', letterSpacing: '0.1em', textTransform: 'uppercase', margin: '8px 4px 4px' }}>Recent Sessions</div>
+          {history.map(item => (
+            <div key={item.id} className="history-item" onClick={() => restoreSession(item)}>
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }}>{item.title}</span>
+              <button className="history-item-del" onClick={e => deleteHistoryItem(item.id, e)} title="Delete session">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="3 6 5 6 21 6" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></svg>
+              </button>
+            </div>
+          ))}
+          {history.length === 0 && <div style={{ color: '#94a3b8', fontSize: '0.8rem', padding: '8px 4px' }}>No previous sessions.</div>}
+        </div>
+      </div>
 
-      {/* 2. Message List */}
-      <div className="chat-messages" style={{ flex: 1, width: '100%', maxWidth: '55rem', margin: '0 auto', padding: '1.5rem 1rem', overflowY: 'auto' }}>
-        {messages
-          .filter(msg => msg && (msg.content === '' || (typeof msg.content === 'string' && msg.content.trim() !== '< >' && msg.content.trim() !== '<>' && msg.content.trim() !== '&lt; &gt;' && msg.content.trim() !== '&lt;&gt;')))
-          .map(msg => {
-          if (msg.typewriter && msg.role === 'assistant') {
-            return (
-              <div key={msg.id} className="msg-row assistant chat-message-fade-in" style={{ display: 'flex', justifyContent: 'flex-start', width: '100%', marginBottom: '1.5rem' }}>
-                <div className="assistant-inner" style={{ display: 'flex', gap: '0.75rem', maxWidth: '78%' }}>
-                  <div className="assistant-block" style={{ minWidth: 0 }}>
-                    <div className="assistant-bubble" style={{ display: 'inline-block', maxWidth: '75%', background: 'rgba(30, 41, 59, 0.85)', backdropFilter: 'blur(16px)', border: '1px solid rgba(255, 255, 255, 0.1)', color: '#e2e8f0', padding: '12px 20px', borderRadius: '20px 20px 20px 4px' }}>
-                      <div className="assistant-content">
-                        <TypewriterText text={msg.content} />
+      <div className="chat-main chat-root">
+        <button 
+          className="sidebar-floating-toggle"
+          onClick={() => setIsSidebarOpen(!isSidebarOpen)}
+          title={isSidebarOpen ? "Close sidebar" : "Open sidebar"}
+        >
+          {isSidebarOpen ? (
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><polyline points="15 18 9 12 15 6" /></svg>
+          ) : (
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><polyline points="9 18 15 12 9 6" /></svg>
+          )}
+        </button>
+        <header className="chat-header">
+          <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+            
+            <span className="chat-header-brand">HYSA Code</span>
+          </div>
+          <div className="chat-header-actions">
+            <CustomDropdown options={['Dolphin 3', 'DeepSeek', 'Qwen', 'GPT-4o']} value={model} onChange={setModel} />
+            <button onClick={() => setIsSettingsOpen(true)} style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', display: 'flex', alignItems: 'center' }} title="Settings">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" /></svg>
+            </button>
+            <button onClick={toggleTheme} style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', display: 'flex', alignItems: 'center' }} title="Toggle theme">
+              {theme === 'light'
+                ? <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" /></svg>
+                : <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="5" /><line x1="12" y1="1" x2="12" y2="3" /><line x1="12" y1="21" x2="12" y2="23" /></svg>
+              }
+            </button>
+            <span className="chat-status"><span className="chat-status-dot" />Connected</span>
+            <button className="chat-back-btn" onClick={onBack}>&larr; Back</button>
+          </div>
+        </header>
+
+        <div className="chat-messages">
+          {messages.map(msg => {
+            if (msg.typewriter && msg.role === 'assistant') {
+              return (
+                <div key={msg.id} className="msg-row assistant chat-message-fade-in">
+                  <div className="assistant-inner">
+                    <div className="assistant-block">
+                      <div className="assistant-bubble">
+                        <div className="assistant-content">
+                          <TypewriterText text={msg.content} />
+                        </div>
                       </div>
                     </div>
                   </div>
                 </div>
+              );
+            }
+            return (
+              <div key={msg.id} className="chat-message-fade-in">
+                <MessageBubble
+                  kind={msg.role === 'assistant' ? 'assistant' : 'user'}
+                  content={msg.content}
+                  streaming={isTyping && msg.role === 'assistant' && msg.content === ''}
+                />
+                {msg.attachments && msg.attachments.length > 0 && (
+                  <div style={{ paddingLeft: '1rem', display: 'flex', gap: '6px', flexWrap: 'wrap', marginBottom: '4px' }}>
+                    {msg.attachments.map((f, i) => {
+                      if (f.type.startsWith('image/') && f.dataUrl) {
+                        return <img key={i} src={f.dataUrl} alt={f.name} style={{ maxWidth: '200px', borderRadius: '12px', border: '1px solid rgba(255,255,255,0.1)' }} />;
+                      }
+                      return (
+                        <span key={i} className="file-chip" style={{ cursor: 'default' }}>
+                          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /></svg>
+                          {f.name}
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             );
-          }
-          return (
-            <div key={msg.id} className="chat-message-fade-in" style={{ width: '100%' }}>
-              <MessageBubble
-                kind={msg.role === 'assistant' ? 'assistant' : 'user'}
-                content={msg.content}
-                streaming={isTyping && msg.role === 'assistant' && msg.content === ''}
-              />
-              {msg.attachments && msg.attachments.length > 0 && (
-                <div style={{ paddingLeft: '1rem', display: 'flex', gap: '6px', flexWrap: 'wrap', marginBottom: '4px', justifyContent: msg.role === 'user' ? 'flex-end' : 'flex-start' }}>
-                  {msg.attachments.map((f, i) => {
-                    if (f.type.startsWith('image/') && f.dataUrl) {
-                      return <img key={i} src={f.dataUrl} alt={f.name} style={{ maxWidth: '200px', borderRadius: '12px', border: '1px solid rgba(255,255,255,0.1)' }} />;
-                    }
-                    return (
-                      <span key={i} className="file-chip" style={{ cursor: 'default' }}>
-                        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /></svg>
-                        {f.name}
-                      </span>
-                    );
-                  })}
-                </div>
-              )}
+          })}
+          <div ref={endRef} />
+        </div>
+
+        <div className="chat-input-area">
+          <div className="chat-quick-actions" style={{ maxWidth: '55rem', margin: '0 auto 10px auto', display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+            {['Fix Errors', 'Generate Commit', 'Explain Code', 'Run Tests'].map(action => (
+              <button key={action} onClick={() => handleQuickAction(action)} className="chat-quick-btn">{action}</button>
+            ))}
+          </div>
+          <form className="chat-input-form" onSubmit={handleSend} style={{ flexDirection: 'column', gap: 0, padding: '0.4rem' }}>
+            {attachedFiles.length > 0 && (
+              <div className="file-chips-container" style={{ padding: '4px 8px 8px', margin: 0 }}>
+                {attachedFiles.map((f, i) => <FileChip key={i} file={f} onRemove={() => removeFile(i)} />)}
+              </div>
+            )}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', width: '100%', padding: '0 0.4rem' }}>
+              <button type="button" className="chat-icon-btn" title="Attach file" onClick={() => fileInputRef.current?.click()}>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" /></svg>
+              </button>
+              <input className="chat-input" type="text" value={input} onChange={e => setInput(e.target.value)} placeholder={isListening ? 'Listening…' : 'Ask HYSA to help with your code…'} />
+              <div className="chat-input-actions">
+                <button type="button" className={`chat-icon-btn${isListening ? ' listening' : ''}`} title={isListening ? 'Stop listening' : 'Voice input'} onClick={handleVoiceToggle}>
+                  {isListening
+                    ? <span className="voice-wave"><span /><span /><span /><span /><span /></span>
+                    : <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" /><path d="M19 10v2a7 7 0 0 1-14 0v-2" /><line x1="12" y1="19" x2="12" y2="22" /></svg>
+                  }
+                </button>
+                <button className="chat-send-btn" type="submit" disabled={isTyping}>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="22" y1="2" x2="11" y2="13" /><polygon points="22 2 15 22 11 13 2 9 22 2" /></svg>
+                </button>
+              </div>
             </div>
-          );
-        })}
-        <div ref={endRef} />
+            
+          </form>
+        </div>
       </div>
 
-      {/* 3. Input Area */}
-      <div className="chat-input-area" style={{ width: '100%', maxWidth: '55rem', margin: '0 auto', padding: '1rem 1rem 1.5rem' }}>
-        <div className="chat-quick-actions" style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '10px' }}>
-          {['Fix Errors', 'Generate Commit', 'Explain Code', 'Run Tests'].map(action => (
-            <button key={action} onClick={() => handleQuickAction(action)} className="chat-quick-btn">{action}</button>
-          ))}
-        </div>
-        <form className="chat-input-form" onSubmit={handleSend} style={{ flexDirection: 'column', gap: 0, padding: '0.4rem' }}>
-          {attachedFiles.length > 0 && (
-            <div className="file-chips-container" style={{ padding: '4px 8px 8px', margin: 0 }}>
-              {attachedFiles.map((f, i) => <FileChip key={i} file={f} onRemove={() => removeFile(i)} />)}
+      {isSettingsOpen && (
+        <div className="modal-overlay" onClick={() => setIsSettingsOpen(false)}>
+          <div className="modal-content" onClick={e => e.stopPropagation()}>
+            <div className="modal-header">
+              <span className="modal-title">Settings</span>
+              <button className="modal-close" onClick={() => setIsSettingsOpen(false)}>
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
+              </button>
             </div>
-          )}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', width: '100%', padding: '0 0.4rem' }}>
-            <button type="button" className="chat-icon-btn" title="Attach file" onClick={() => fileInputRef.current?.click()}>
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" /></svg>
-            </button>
-            <input className="chat-input" type="text" value={input} onChange={e => setInput(e.target.value)} placeholder={isListening ? 'Listening…' : 'Ask HYSA to help with your code…'} />
-            <div className="chat-input-actions">
-              <button type="button" className={`chat-icon-btn${isListening ? ' listening' : ''}`} title={isListening ? 'Stop listening' : 'Voice input'} onClick={handleVoiceToggle}>
-                {isListening
-                  ? <span className="voice-wave"><span /><span /><span /><span /><span /></span>
-                  : <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" /><path d="M19 10v2a7 7 0 0 1-14 0v-2" /><line x1="12" y1="19" x2="12" y2="22" /></svg>
-                }
-              </button>
-              <button className="chat-send-btn" type="submit" disabled={isTyping}>
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="22" y1="2" x2="11" y2="13" /><polygon points="22 2 15 22 11 13 2 9 22 2" /></svg>
-              </button>
+            <div className="modal-body">
+              <div className="settings-field">
+                <label>Active Model</label>
+                <CustomDropdown options={['Dolphin 3', 'DeepSeek', 'Qwen', 'GPT-4o']} value={model} onChange={setModel} />
+              </div>
+              <div className="settings-field">
+                <label>API Key</label>
+                <input type="password" value={apiKey} onChange={e => setApiKey(e.target.value)} placeholder="sk-..." />
+              </div>
+              <div className="settings-field">
+                <label>Local Ollama URL</label>
+                <input type="text" value={ollamaUrl} onChange={e => setOllamaUrl(e.target.value)} placeholder="http://localhost:11434" />
+              </div>
             </div>
           </div>
-        </form>
-      </div>
+        </div>
+      )}
     </div>
   );
 }

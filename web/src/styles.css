@@ -1889,23 +1889,71 @@ body.dark-theme .assistant-bubble {
   font-weight: 600 !important;
 }
 
-/* Hard suppression of all leftover sidebar or floating arrow artifacts */
-.chat-sidebar,
-.sidebar-header,
-.sidebar-content,
-.sidebar-close-btn,
-.sidebar-new-btn,
-.bouncing-arrow,
-[class*="bouncing-arrow"],
-[class*="floating-arrow"],
-[class*="scroll-to-bottom"] {
-  display: none !important;
-  visibility: hidden !important;
-  pointer-events: none !important;
-  height: 0 !important;
-  width: 0 !important;
-  margin: 0 !important;
-  padding: 0 !important;
-  overflow: hidden !important;
+
+
+
+
+/* --- LIGHT MODE HEADER FIX --- */
+body:not(.dark-theme) .ed-nav {
+  color: #0f172a !important;
+}
+body:not(.dark-theme) .ed-nav-links a,
+body:not(.dark-theme) .ed-nav-links button,
+body:not(.dark-theme) .chat-header,
+body:not(.dark-theme) .chat-header button {
+  color: #0f172a !important;
+}
+body:not(.dark-theme) .ed-nav button[title="Toggle theme"],
+body:not(.dark-theme) .chat-header button[title="Toggle theme"],
+body:not(.dark-theme) .chat-back-btn {
+  background: rgba(0, 0, 0, 0.06) !important;
+  border: 1px solid rgba(0, 0, 0, 0.1) !important;
+  border-radius: 100px;
+  padding: 8px;
+  color: #0f172a !important;
+}
+body:not(.dark-theme) .chat-back-btn {
+  padding: 6px 14px !important;
+}
+body:not(.dark-theme) .chat-header-brand,
+body:not(.dark-theme) .chat-status {
+  color: #0f172a !important;
 }
 
+/* --- SIDEBAR FLOATING TOGGLE RECONSTRUCTION --- */
+.sidebar-floating-toggle {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  transform: translate(-50%, -50%);
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.1);
+  backdrop-filter: blur(8px);
+  color: #f1f5f9;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  z-index: 100;
+  transition: all 0.2s ease;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
+}
+.sidebar-floating-toggle:hover {
+  background: rgba(255, 255, 255, 0.2);
+  transform: translate(-50%, -50%) scale(1.1);
+}
+body:not(.dark-theme) .sidebar-floating-toggle {
+  background: rgba(0, 0, 0, 0.08);
+  border: 1px solid rgba(0, 0, 0, 0.1);
+  color: #0f172a;
+}
+body:not(.dark-theme) .sidebar-floating-toggle:hover {
+  background: rgba(0, 0, 0, 0.12);
+}
+/* Ensure chat-layout can contain the absolute positioned toggle */
+.chat-main.chat-root {
+  position: relative;
+}
