@@ -4415,6 +4415,56 @@ export async function start(): Promise<void> {
         console.log();
       });
 
+    
+    program
+      .command('desktop')
+      .alias('e')
+      .description('Start the HYSA Desktop Application (Legacy e-version / Neural Engine)')
+      .option('-m, --model <name>', 'Model to use (overrides config)')
+      .option('-a, --attach <files...>', 'Attach files to the initial context')
+      .option('-p, --port <number>', 'Port for the local backend server', '10000')
+      .action(async (opts) => {
+        let config = getSettings();
+        if (opts.model) {
+          config = config || { currentProvider: 'ollama', currentModel: opts.model, apiKeys: {}, ollamaBaseUrl: 'http://localhost:11434' };
+          config.currentModel = opts.model;
+          saveConfig(config);
+          console.log(pc.cyan(`[Desktop] Configured model: ${opts.model}`));
+        }
+        
+        // Pass attached files via environment variables to the backend
+        if (opts.attach && opts.attach.length > 0) {
+          process.env.HYSA_ATTACHED_FILES = JSON.stringify(opts.attach);
+          console.log(pc.cyan(`[Desktop] Pre-loading attached files: ${opts.attach.join(', ')}`));
+        }
+        
+        process.env.PORT = opts.port;
+        
+        console.log(pc.green(`[Desktop] Initializing Neural Desktop Environment (e-version)...`));
+        
+        try {
+          const { spawn } = require('child_process');
+          const path = require('path');
+          
+          // Execute electron with our main.js
+          const electronPath = require('electron');
+          const mainPath = path.resolve(__dirname, 'desktop/main.js');
+          
+          const proc = spawn(electronPath, [mainPath], {
+            stdio: 'inherit',
+            env: process.env
+          });
+          
+          proc.on('close', (code: number | null) => {
+            console.log(pc.dim(`[Desktop] Process exited with code ${code}`));
+            process.exit(code);
+          });
+        } catch (err: any) {
+          console.log(pc.red(`[Desktop] Failed to launch Electron. Ensure it is installed. ${err.message}`));
+        }
+      });
+
+
     program
     .command('web')
     .description('Start the HYSA Web UI and open in browser')

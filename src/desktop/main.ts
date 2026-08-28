@@ -96,10 +96,26 @@ app.whenReady().then(async () => {
   });
   loadingWindow.loadURL(`data:text/html,
     <html><body style="display:flex;align-items:center;justify-content:center;
-    font-family:sans-serif;background:#1e1e1e;color:#ccc;margin:0;height:100%">
-    <div style="text-align:center">
-      <h2 style="margin:0 0 8px;color:#fff">HYSA</h2>
-      <p style="margin:0;font-size:13px">Starting server…</p>
+    font-family:sans-serif;background:#0f172a;color:#fff;margin:0;height:100%;">
+    <div style="
+    position: absolute; top: 0; left: 0; right: 0; bottom: 0;
+    background-image: linear-gradient(rgba(99, 102, 241, 0.08) 1px, transparent 1px), linear-gradient(90deg, rgba(99, 102, 241, 0.08) 1px, transparent 1px);
+    background-size: 20px 20px;
+    z-index: 1; pointer-events: none;
+  "></div>
+  <div style="
+    text-align:center;
+    background: rgba(30, 41, 59, 0.85);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    border: 1px solid rgba(255,255,255,0.1);
+    padding: 30px;
+    border-radius: 16px;
+    box-shadow: 0 4px 30px rgba(0,0,0,0.5);
+    z-index: 2;
+  ">
+      <h2 style="margin:0 0 8px;color:#fff">HYSA NEURAL CORE</h2>
+      <p style="margin:0;font-size:13px">Initiating Neural Link...…</p>
     </div></body></html>`);
 
   try {
