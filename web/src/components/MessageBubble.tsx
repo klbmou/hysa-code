@@ -368,14 +368,14 @@ export default function MessageBubble({ kind, content, attachments, onCopy, sour
 
   if (kind === 'assistant') {
     return (
-      <div className={`msg-row assistant${className ? ` ${className}` : ''}`}>
+      <div className={`msg-row assistant${className ? ` ${className}` : ''}`} style={{ display: "flex", justifyContent: "flex-start", width: "100%", marginBottom: "24px" }}>
         <div className="assistant-inner">
           
           <div className="assistant-block">
             {sourceFiles && (
               <div className="msg-attach-source">Using {sourceFiles}</div>
             )}
-            <div className={`assistant-bubble ${rtl ? 'arabic' : ''} ${streaming ? 'streaming' : ''}`}>
+            <div className={`assistant-bubble ${rtl ? "arabic" : ""} ${streaming ? "streaming" : ""}`} style={{ display: "inline-block", maxWidth: "75%", background: "rgba(30, 41, 59, 0.85)", backdropFilter: "blur(16px)", border: "1px solid rgba(255, 255, 255, 0.1)", color: "#e2e8f0", padding: "12px 20px", borderRadius: "20px 20px 20px 4px" }}>
               <div className="assistant-content" dir={rtl ? 'rtl' : 'auto'}>
                 {streaming && !safeContent ? (
                   <span className="msg-typing" role="status" aria-label="Thinking">

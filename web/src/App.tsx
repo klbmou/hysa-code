@@ -144,16 +144,6 @@ function FileChip({ file, onRemove }) {
 }
 
 
-function BouncingArrow() {
-  return (
-    <div className="bouncing-arrow">
-      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <line x1="12" y1="5" x2="12" y2="19"></line>
-        <polyline points="19 12 12 19 5 12"></polyline>
-      </svg>
-    </div>
-  );
-}
 
 
 function ScrollScrubSection({ children, id, className }: { children: React.ReactNode, id: string, className?: string }) {
@@ -262,7 +252,7 @@ export default function App() {
             <a className="ed-cta-ghost" href="https://github.com/klbmou/hysa-code" target="_blank" rel="noopener noreferrer">View on GitHub &rarr;</a>
           </div>
         </div>
-        <BouncingArrow />
+        
         <ScrollScrubSection id="workflow" className="section ed-section snap-section">
           <p className="ed-eyebrow">SYNAPSE WORKFLOW</p>
           <h2 className="ed-heading ed-heading-wide">A workflow built for<br />real project work.</h2>
@@ -275,7 +265,7 @@ export default function App() {
             ))}
           </div>
         </ScrollScrubSection>
-        <BouncingArrow />
+        
         <ScrollScrubSection id="features" className="section ed-section snap-section">
           <p className="ed-eyebrow">QUANTUM FEATURES</p>
           <h2 className="ed-heading ed-heading-wide">Everything you need<br />for AI-assisted<br />development.</h2>
@@ -288,7 +278,7 @@ export default function App() {
             ))}
           </div>
         </ScrollScrubSection>
-        <BouncingArrow />
+        
         <ScrollScrubSection id="cli" className="section ed-section snap-section">
           <p className="ed-eyebrow">CLI</p>
           <h2 className="ed-heading ed-heading-wide">Terminal-first<br />when you need it.</h2>
@@ -301,7 +291,7 @@ export default function App() {
             ))}
           </div>
         </ScrollScrubSection>
-        <BouncingArrow />
+        
         <ScrollScrubSection id="install" className="section ed-section snap-section">
           <p className="ed-eyebrow">Install</p>
           <h2 className="ed-heading ed-heading-wide">Get started in<br />one command.</h2>
