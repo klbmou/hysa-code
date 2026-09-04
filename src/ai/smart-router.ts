@@ -304,6 +304,12 @@ export function createSmartRouter(config: HysaConfig, _signal?: AbortSignal): AI
           if (cat === 'rate_limit' || cat === 'timeout' || cat === 'quota') {
             markModelCooldown(c.provider, c.model, errMsg, cooldownSec, cat);
           }
+          if (cat === 'invalid_key') {
+            const reason = `${c.provider} API key is invalid or missing; skipping provider`;
+            markProviderCooldown(c.provider, reason, 300, cat);
+            addFallbackEvent(c.provider, '', reason);
+            if (!debug) console.log(`  ${c.provider} API key invalid. Skipping provider.`);
+          }
           if (cat === 'rate_limit') {
             const reason = `${c.provider} rate-limited on ${c.model}; provider backoff active`;
             markProviderCooldown(c.provider, reason, cooldownSec, cat);
@@ -798,7 +804,7 @@ export function buildAttemptPlan(candidates: RouterCandidate[], taskKind: TaskKi
 }
 
 function getProviderAttemptLimit(provider: string, taskKind: TaskKind): number {
-  if (provider === 'ninerouter') return getEnvInt('HYSA_9ROUTER_MAX_MODEL_ATTEMPTS', 8);
+  if (provider === 'ninerouter') return getEnvInt('HYSA_9ROUTER_MAX_MODEL_ATTEMPTS', 2);
   if (taskKind === 'simple_chat') return provider === 'ollama' ? 2 : 2;
   if (provider === 'openai_router' && (taskKind === 'code_edit' || taskKind === 'debugging' || taskKind === 'code_review')) return 4;
   if (provider === 'openrouter') return 3;

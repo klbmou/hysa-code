@@ -56,6 +56,8 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { WorkspaceIndexer } from './workspace/indexer.js';
+
 function getPackageVersion(): string {
   try {
     const __filename = fileURLToPath(import.meta.url);
@@ -205,7 +207,7 @@ async function setupFirstRun(): Promise<HysaConfig> {
       baseUrl = baseUrl.replace(/\/+$/, '');
 
       let model = process.env.NINEROUTER_MODEL || process.env.HYSA_9ROUTER_CHAT_MODEL || PROVIDER_DEFAULTS.ninerouter.model;
-      model = await input({ message: 'Model name\n  Default: oc/deepseek-v4-flash-free (safe)\n  Or try: auto (auto-routes, needs credentials):', default: model });
+      model = await input({ message: 'Model name\n  Default: auto (safe)\n  Or try: auto (auto-routes, needs credentials):', default: model });
 
       const askKey = await confirm({ message: 'Does your 9Router require an API key?', default: !!process.env.NINEROUTER_API_KEY });
       let key = '';
@@ -839,8 +841,39 @@ async function handleToolCall(
       }, `tool explain_function`, 15000);
     }
 
-    default:
-      return `Unknown tool type: ${type}`;
+    default: {
+      return await runWithTimeout(async () => {
+        const { runTool, getTool } = await import('./tools/registry.js');
+        const { classifyToolRisk } = await import('./tools/approval.js');
+        const tool = getTool(type);
+        if (!tool) return `Unknown tool type: ${type}`;
+
+        const risk = classifyToolRisk(tool);
+        let approved = yolo;
+
+        if (!approved && risk !== 'safe') {
+          console.log(`\n  TOOL PROPOSED: ${type}`);
+          console.log(pc.dim(`  Params: ${JSON.stringify(params)}`));
+          approved = await confirm({ message: `Allow tool execution (${risk})?`, default: true });
+          if (!approved) return `Tool execution rejected by user: ${type}`;
+        }
+
+        const spinner = new Spinner();
+        spinner.start(`RUN ${type}`);
+        try {
+          const result = await runTool(type, params, { cwd: projectRoot, source: 'cli', approved: true });
+          if (result.ok) {
+            spinner.succeed(`OK   ${type} completed`);
+          } else {
+            spinner.fail(`ERR  ${type} failed`);
+          }
+          return result.summary + (result.output ? `\nOutput: ${JSON.stringify(result.output)}` : '');
+        } catch (e) {
+          spinner.fail(`ERR  ${type} crashed`);
+          return `Tool ${type} crashed: ${e instanceof Error ? e.message : String(e)}`;
+        }
+      }, `tool ${type}`, 45000);
+    }
   }
 }
 
@@ -4415,7 +4448,27 @@ export async function start(): Promise<void> {
         console.log();
       });
 
-    
+    program
+      .command('audit')
+      .description('Run a comprehensive workspace health audit')
+      .action(async () => {
+        console.log(pc.cyan('\nStarting Workspace Audit...\n'));
+        const indexer = new WorkspaceIndexer(process.cwd());
+        const stats = await indexer.scanWorkspace();
+        
+        console.log(pc.bold(pc.green('✓ Workspace Health Report:')));
+        console.log(`📂 Total Files: ${stats.totalFiles}`);
+        console.log(`📁 Total Directories: ${stats.totalDirs}`);
+        console.log(`📝 Code Files Analyzed: ${stats.codeFiles}`);
+        console.log(`🚨 TODO/FIXME Items Found: ${stats.todoCount}`);
+        
+        if (stats.dependencies) {
+          console.log(`📦 Dependencies: ${Object.keys(stats.dependencies).length} packages tracked`);
+        }
+        console.log(pc.dim(`\nAudit completed across ${stats.totalDirs} directories.`));
+        process.exit(0);
+      });
+
     program
       .command('desktop')
       .alias('e')
@@ -4516,3 +4569,4 @@ export async function start(): Promise<void> {
 }
 
 process.on('SIGINT', () => process.exit(0));
+

@@ -71,9 +71,9 @@ export async function ensureNinerouterRunning(): Promise<boolean> {
   try {
     const proc = spawn(binary, [], {
       detached: true,
-      stdio: 'ignore',
+      stdio: 'inherit',
       windowsHide: true,
-      shell: process.platform === 'win32',
+      shell: true,
     });
     proc.unref();
 
@@ -116,6 +116,11 @@ function appendToEnv(content: string): void {
 export function ensureNinerouterEnvVar(): boolean {
   const existing = readExistingEnv();
   const lines = existing.split('\n').map(l => l.trim());
+  for (const l of lines) {
+    if (l.startsWith('NINEROUTER_API_KEY=')) {
+      process.env.NINEROUTER_API_KEY = l.substring('NINEROUTER_API_KEY='.length).trim();
+    }
+  }
   const hasVar = lines.some(l => l.startsWith('NINEROUTER_URL='));
   if (hasVar) {
     console.log(`[9Router-Orchestrator] NINEROUTER_URL already present in .env`);

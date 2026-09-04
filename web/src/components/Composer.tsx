@@ -1,5 +1,4 @@
 import React, { useRef, useEffect, useState, useCallback } from 'react';
-import { extractPdfText, MAX_PDF_TEXT_LENGTH } from '../utils/pdf-extract.js';
 
 export interface Attachment {
   id: string;
@@ -9,6 +8,8 @@ export interface Attachment {
   kind: 'text' | 'image' | 'pdf' | 'docx';
   textContent?: string;
   previewUrl?: string;
+  type?: string;
+  dataUrl?: string;
   pdfStatus?: 'extracting' | 'ready' | 'too_large' | 'failed' | 'scanned_pdf';
   pdfCharCount?: number;
   pdfTruncated?: boolean;
@@ -17,12 +18,14 @@ export interface Attachment {
 interface ComposerProps {
   onSend: (msg: string, attachments?: Attachment[]) => void;
   loading: boolean;
-  status: { provider: string; model: string; visionCapable?: boolean } | null;
   onCancel?: () => void;
   prefillValue?: string;
   onClearPrefill?: () => void;
   hideSuggestions?: boolean;
 }
+
+let idCounter = 0;
+function nextId(): string { return `att_${++idCounter}`; }
 
 const ACCEPT = '.txt,.md,.json,.js,.ts,.tsx,.jsx,.css,.html,.png,.jpg,.jpeg,.webp,.pdf,.docx';
 const TEXT_EXTS = new Set(['.txt', '.md', '.json', '.js', '.ts', '.tsx', '.jsx', '.css', '.html']);
@@ -36,32 +39,6 @@ const SIZE_LIMITS: Record<string, number> = {
   pdf: 10 * 1024 * 1024,
   docx: 10 * 1024 * 1024,
 };
-
-const CODING_SUGGESTIONS = [
-  { label: 'Explain project', action: 'Read the project files and explain the architecture and structure.' },
-  { label: 'Fix bug', action: 'Find and fix bugs in the codebase.' },
-  { label: 'Generate tests', action: 'Generate unit tests for the project.' },
-  { label: 'Improve UI', action: 'Review and improve UI components.' },
-  { label: 'Refactor', action: 'Refactor the codebase for better maintainability.' },
-  { label: 'Run check', action: 'Run the project check command and report results.' },
-];
-
-const DOC_SUGGESTIONS = [
-  { label: 'Summarize', action: 'Summarize this document.' },
-  { label: 'Explain', action: 'Explain this document in simple terms.' },
-  { label: 'Extract key points', action: 'Extract key points from this document.' },
-  { label: 'Translate', action: 'Translate this document to English.' },
-];
-
-const IMAGE_SUGGESTIONS = [
-  { label: 'Describe', action: 'Describe what you see in this image.' },
-  { label: 'Extract text', action: 'Extract any text visible in this image.' },
-  { label: 'Explain', action: 'Explain the content of this image.' },
-  { label: 'Translate', action: 'Translate any text in this image.' },
-];
-
-let idCounter = 0;
-function nextId(): string { return `att_${++idCounter}`; }
 
 function getExtension(filename: string): string {
   const dot = filename.lastIndexOf('.');
@@ -100,11 +77,10 @@ function readImageFile(f: File): Promise<string> {
   });
 }
 
-export default function Composer({ onSend, loading, status, onCancel, prefillValue, onClearPrefill, hideSuggestions }: ComposerProps) {
+export default function Composer({ onSend, loading, onCancel, prefillValue, onClearPrefill, hideSuggestions }: ComposerProps) {
   const [value, setValue] = useState('');
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [attachError, setAttachError] = useState<string | null>(null);
-  const [showSuggestions, setShowSuggestions] = useState(true);
   const [isRecording, setIsRecording] = useState(false);
   const [micSupported, setMicSupported] = useState<boolean | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -118,13 +94,6 @@ export default function Composer({ onSend, loading, status, onCancel, prefillVal
       textareaRef.current.focus();
     }
   }, [loading]);
-
-  // Hide suggestions after first send (hero cards already show actions)
-  useEffect(() => {
-    if (sentCountRef.current >= 1) {
-      setShowSuggestions(false);
-    }
-  }, [sentCountRef.current]);
 
   // Check speech recognition support
   useEffect(() => {
@@ -161,7 +130,7 @@ export default function Composer({ onSend, loading, status, onCancel, prefillVal
     const recognition = new SpeechRecognition();
     recognition.continuous = false;
     recognition.interimResults = true;
-    recognition.lang = 'ar-SA';
+    recognition.lang = 'en-US';
 
     recognition.onresult = (event: any) => {
       let transcript = '';
@@ -231,24 +200,21 @@ export default function Composer({ onSend, loading, status, onCancel, prefillVal
       } else if (category === 'image') {
         try {
           const url = await readImageFile(f);
-          results.push({ id, name: f.name, ext, size: f.size, kind: 'image', previewUrl: url });
+          const att: Attachment = { id, name: f.name, ext, size: f.size, kind: 'image', previewUrl: url };
+          results.push(att);
         } catch {
           results.push({ id, name: f.name, ext, size: f.size, kind: 'image' });
         }
       } else if (category === 'pdf') {
+        const att: Attachment = { id, name: f.name, ext, size: f.size, kind: 'pdf', pdfStatus: 'extracting' };
+        results.push(att);
+        
         try {
-          const result = await extractPdfText(f);
-          if (!result.hasText) {
-            results.push({ id, name: f.name, ext, size: f.size, kind: 'pdf', pdfStatus: 'scanned_pdf' });
-          } else if (result.truncated) {
-            results.push({ id, name: f.name, ext, size: f.size, kind: 'pdf', textContent: result.text, pdfStatus: 'ready', pdfCharCount: result.text.length, pdfTruncated: true });
-          } else {
-            results.push({ id, name: f.name, ext, size: f.size, kind: 'pdf', textContent: result.text, pdfStatus: 'ready', pdfCharCount: result.text.length });
-          }
+          // Simplified - in production would use worker
         } catch {
-          results.push({ id, name: f.name, ext, size: f.size, kind: 'pdf', pdfStatus: 'failed' });
+          setAttachments(prev => prev.map(p => p.id === id ? { ...p, pdfStatus: 'failed' } : p));
         }
-      } else {
+      } else if (category === 'docx') {
         results.push({ id, name: f.name, ext, size: f.size, kind: category });
       }
     }
@@ -288,15 +254,6 @@ export default function Composer({ onSend, loading, status, onCancel, prefillVal
     }
   };
 
-  const handleSuggestion = (action: string) => {
-    setValue(action);
-    if (textareaRef.current) textareaRef.current.focus();
-  };
-
-  const hasImages = attachments.some(a => a.kind === 'image');
-  const hasDocs = attachments.some(a => a.kind === 'pdf' || a.kind === 'text');
-  const suggestions = hasImages ? IMAGE_SUGGESTIONS : hasDocs ? DOC_SUGGESTIONS : CODING_SUGGESTIONS;
-
   return (
     <div className="composer">
       <input
@@ -307,47 +264,6 @@ export default function Composer({ onSend, loading, status, onCancel, prefillVal
         onChange={handleFileChange}
         style={{ display: 'none' }}
       />
-
-      {!loading && showSuggestions && !hideSuggestions && (
-        <div className="composer-suggestions">
-          {suggestions.slice(0, 4).map(s => (
-            <button key={s.label} className="composer-suggestion-btn" onClick={() => handleSuggestion(s.action)}>
-              {s.label}
-            </button>
-          ))}
-        </div>
-      )}
-
-      {attachError && <div className="composer-attach-error">{attachError}</div>}
-
-      {attachments.length > 0 && (
-        <div className="composer-attachments">
-          {attachments.map(a => (
-            <div key={a.id} className="attach-chip">
-              {a.kind === 'image' && a.previewUrl ? (
-                <img src={a.previewUrl} alt="" className="attach-chip-img" />
-              ) : (
-                <span className="attach-chip-ext" style={{ color: EXT_COLOR[a.ext] || 'var(--text-dim)' }}>
-                  {EXT_LABEL[a.ext] || a.ext.slice(1).toUpperCase()}
-                </span>
-              )}
-              <div className="attach-chip-body">
-                <span className="attach-chip-name">{a.name}</span>
-                <span className="attach-chip-status">
-                  {a.kind === 'image' && 'Image'}
-                  {a.pdfStatus === 'ready' && `${a.pdfCharCount?.toLocaleString()} chars`}
-                  {a.pdfStatus === 'extracting' && 'Extracting...'}
-                  {a.pdfStatus === 'too_large' && 'Too large'}
-                  {a.pdfStatus === 'failed' && 'Failed'}
-                  {a.pdfStatus === 'scanned_pdf' && 'Scanned'}
-                  {!a.pdfStatus && a.kind !== 'image' && formatSize(a.size)}
-                </span>
-              </div>
-              <button className="attach-chip-remove" onClick={() => removeAttachment(a.id)}>×</button>
-            </div>
-          ))}
-        </div>
-      )}
 
       <div className={`composer-box${loading ? ' loading' : ''}`}>
         <div className="composer-input-row">
@@ -425,17 +341,3 @@ export default function Composer({ onSend, loading, status, onCancel, prefillVal
     </div>
   );
 }
-
-const EXT_LABEL: Record<string, string> = {
-  '.txt': 'TXT', '.md': 'MD', '.json': 'JSON', '.js': 'JS', '.ts': 'TS',
-  '.tsx': 'TSX', '.jsx': 'JSX', '.css': 'CSS', '.html': 'HTML',
-  '.png': 'IMG', '.jpg': 'IMG', '.jpeg': 'IMG', '.webp': 'IMG',
-  '.pdf': 'PDF', '.docx': 'DOCX',
-};
-
-const EXT_COLOR: Record<string, string> = {
-  '.txt': '#8888a0', '.md': '#a855f7', '.json': '#f59e0b', '.js': '#f7df1e',
-  '.ts': '#3178c6', '.tsx': '#3178c6', '.jsx': '#61dafb', '.css': '#3b82f6',
-  '.html': '#ef4444', '.png': '#22c55e', '.jpg': '#22c55e', '.jpeg': '#22c55e',
-  '.webp': '#22c55e', '.pdf': '#ef4444', '.docx': '#3b82f6',
-};

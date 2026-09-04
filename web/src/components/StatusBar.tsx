@@ -5,14 +5,12 @@ interface StatusBarProps {
   loading: boolean;
   messageCount: number;
   yolo: boolean;
-  provider?: string;
 }
 
-export default function StatusBar({ fileCount, loading, messageCount, yolo, provider }: StatusBarProps) {
+export default function StatusBar({ fileCount, loading, messageCount, yolo }: StatusBarProps) {
   return (
-    <div className="statusbar">
+    <div className="statusbar" style={{ backgroundColor: '#1e1f20', borderColor: '#37393b', color: '#e3e3e3' }}>
       <div className="statusbar-left">
-        <span className="statusbar-item statusbar-provider">{provider || '9router | Active'}</span>
         {yolo && <span className="statusbar-item yolo-indicator">[YOLO]</span>}
       </div>
       <div className="statusbar-right">

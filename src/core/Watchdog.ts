@@ -314,7 +314,7 @@ export async function dispatchConcurrentRequest(
   onEvent?: (event: any) => void,
   signal?: AbortSignal
 ): Promise<any> {
-  const nrModel = config.ninerouterModel || 'oc/deepseek-v4-flash-free';
+  const nrModel = config.ninerouterModel || 'auto';
   const otherModel = config.openaiRouterModel || 'gpt-4o-mini';
 
   const nrClient = createSingleClient(

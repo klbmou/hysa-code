@@ -86,8 +86,8 @@ const EXT_LABEL: Record<string, string> = {
 };
 
 function renderMarkdown(text: string): React.ReactNode[] {
-  const safeText = text || '';
-  if (!safeText.trim()) return [];
+  const safeText = (text || '').trim();
+  if (!safeText || safeText === '< >' || safeText === '<>' || safeText === '&lt; &gt;' || safeText === '&lt;&gt;' || safeText.includes('&lt;&gt;') || safeText.includes('< >')) return [];
   let tokens: ReturnType<typeof md.parse> = [];
   try {
     tokens = md.parse(safeText, {});
@@ -360,11 +360,18 @@ function AttachmentCard({ attachment }: { attachment: Attachment }) {
 }
 
 export default function MessageBubble({ kind, content, attachments, onCopy, sourceFiles, streaming, className, sources }: MessageBubbleProps) {
-
-const textContent = typeof content === 'string' ? content.replace(/<[^>]+>/g, '').trim() : '';
-if (!textContent) {
-    return null; 
-}
+  // HARD KILL-SWITCH FOR GHOST ARTIFACT
+  const safeText = typeof content === 'string' ? content.trim() : '';
+  if (
+    safeText === '< >' ||
+    safeText === '<>' ||
+    safeText === '&lt; &gt;' ||
+    safeText === '&lt;&gt;' ||
+    safeText.includes('&lt;&gt;') ||
+    safeText.includes('< >')
+  ) {
+    return null; // DESTROY THE COMPONENT ENTIRELY
+  }
 
   const safeContent = content || '';
   const rtl = hasRtlChars(safeContent);

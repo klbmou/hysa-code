@@ -7,6 +7,28 @@ import type { AgentMode } from '../agent/types.js';
 const CONFIG_DIR = join(homedir(), '.hysa');
 const CONFIG_PATH = join(CONFIG_DIR, 'config.json');
 
+export const ROUTER_AUTO_MODEL = 'auto';
+export const STABLE_NINEROUTER_FALLBACK_MODEL = 'gemini/gemini-3.1-flash-lite-preview';
+const DEPRECATED_ROUTER_MODELS = new Set([
+  'oc/deepseek-v4-flash-free',
+  'deepseek-v4-flash-free',
+]);
+function normalizeRouterModelId(model?: string | null): string {
+  const trimmed = (model || '').trim();
+  if (!trimmed) return '';
+  return trimmed.replace(/^ninerouter\//i, '');
+}
+export function isDeprecatedRouterModel(model?: string | null): boolean {
+  const normalized = normalizeRouterModelId(model);
+  return DEPRECATED_ROUTER_MODELS.has(normalized.toLowerCase());
+}
+export function normalizeRouterModelPreference(model?: string | null, fallback: string = ROUTER_AUTO_MODEL): string {
+  const normalized = normalizeRouterModelId(model);
+  if (!normalized) return fallback;
+  if (DEPRECATED_ROUTER_MODELS.has(normalized.toLowerCase())) return fallback;
+  return normalized;
+}
+
 export type ProviderType = 'anthropic' | 'openai' | 'gemini' | 'ollama' | 'openrouter' | 'groq' | 'deepseek' | 'local_openai' | 'opencode_zen' | 'pollinations' | 'llm7' | 'puter' | 'hysa_ai' | 'anthropic_proxy' | 'openai_router' | 'ninerouter';
 
 export type ProviderCategory = 'local_free' | 'cloud_free' | 'premium_api' | 'experimental_free';

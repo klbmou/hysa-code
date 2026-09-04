@@ -12,6 +12,7 @@ import {
   LOCAL_FREE_PROVIDERS,
   PROVIDER_DEFAULTS,
   PROVIDER_MODELS,
+  isDeprecatedRouterModel,
   isLocalFallbackEnabled,
   providerHasOptionalApiKey,
 } from '../config/keys.js';
@@ -147,7 +148,7 @@ export function getProviderModelsFromRegistry(runtimeModels?: RuntimeProviderMod
     modelsByProvider.set('ninerouter', dedupe([
       ...(runtimeModels.ninerouter ?? []),
       ...(modelsByProvider.get('ninerouter') ?? []),
-    ]));
+    ].filter(model => !isDeprecatedRouterModel(model))));
   }
 
   return modelsByProvider;
@@ -174,6 +175,7 @@ export function providerModelHasActiveCredentials(provider: string, model: strin
   const prov = provider as ProviderType;
   const normalizedModel = model.trim().toLowerCase();
   if (!normalizedModel) return false;
+  if (isDeprecatedRouterModel(model)) return false;
 
   if (prov === 'openai') return !!config.apiKeys.openai;
   if (prov === 'anthropic') return !!config.apiKeys.anthropic;
@@ -192,7 +194,7 @@ export function providerModelHasActiveCredentials(provider: string, model: strin
       ...(config.ninerouterModels ?? []),
       ...(config.ninerouterVisionModels ?? []),
     ].map(m => m.trim().toLowerCase()));
-    if (isAutoModel(normalizedModel)) return config.ninerouterAutoHealthChecked === true;
+    if (isAutoModel(normalizedModel)) return config.ninerouterAutoHealthChecked === true || discoveredModels.size === 0;
     if (discoveredModels.has(normalizedModel)) return true;
     if (discoveredModels.size > 0) return false;
     if (isOpenAiRoutedModel(normalizedModel)) return !!config.apiKeys.openai;
@@ -362,7 +364,7 @@ function isLocalProvider(provider: ProviderType): boolean {
 }
 
 function isAutoModel(model: string): boolean {
-  return model === 'auto' || model === 'openai/auto';
+  return model === 'auto' || model === 'openai/auto' || model === 'ninerouter/auto';
 }
 
 function isOpenAiRoutedModel(model: string): boolean {

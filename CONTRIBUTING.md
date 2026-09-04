@@ -5,7 +5,7 @@ Thank you for considering contributing! Here's how to get started.
 ## Development Setup
 
 ```bash
-git clone https://github.com/hysa/hysa-code.git
+git clone https://github.com/klbmou/hysa-code.git
 cd hysa-code
 npm install
 npm run build

@@ -4,6 +4,9 @@ import { readFileTool } from './read-file.js';
 import { writeFileTool } from './write-file.js';
 import { runCommandTool } from './run-command.js';
 import { moveMouseTool, clickMouseTool, typeKeyboardTool, pressKeyTool } from './os-control.js';
+import { spawnAgentSwarmTool } from './spawn-agent-swarm.js';
+import { applyPatchTool } from './apply-patch.js';
+import { workspaceAuditTool } from './workspace-audit.js';
 import { requiresApproval } from './approval.js';
 import { appendActionLog } from './action-log.js';
 
@@ -33,6 +36,9 @@ registerTool(moveMouseTool);
 registerTool(clickMouseTool);
 registerTool(typeKeyboardTool);
 registerTool(pressKeyTool);
+registerTool(spawnAgentSwarmTool);
+registerTool(applyPatchTool);
+registerTool(workspaceAuditTool);
 
 export async function runTool(
   name: string,

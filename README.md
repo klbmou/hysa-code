@@ -7,8 +7,16 @@
 HYSA Code v1.0.0 منصة استضافة ذاتية، تعمل دائمًا، لمنصة برمجة بالذكاء الاصطناعي مصممة للأداء والموثوقية والأمان.
 
 ```bash
-npm install -g hysa-code
-hysa
+# Install HYSA Code
+# Option 1: Clone from GitHub and run
+git clone https://github.com/klbmou/hysa-code.git
+cd hysa-code
+npm install
+npm run build
+npm start
+
+# Option 2: Download the Windows executable from the releases page
+# Or visit https://github.com/klbmou/hysa-code/releases for the latest .exe installer
 ```
 
 </div>
@@ -18,8 +26,16 @@ hysa
 **HYSA Code v1.0.0** is a self-hosted, always-on AI coding platform engineered for performance, reliability, and security.
 
 ```bash
-npm install -g hysa-code
-hysa
+# Install HYSA Code
+# Option 1: Clone from GitHub and run
+git clone https://github.com/klbmou/hysa-code.git
+cd hysa-code
+npm install
+npm run build
+npm start
+
+# Option 2: Download the Windows executable from the releases page
+# Or visit https://github.com/klbmou/hysa-code/releases for the latest .exe installer
 ```
 
 ### Core Features

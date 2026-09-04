@@ -4,6 +4,8 @@ const VALID_TOOL_TYPES = new Set<string>([
   'read_file', 'edit_file', 'execute_command',
   'list_symbols', 'find_references', 'search_imports',
   'summarize_file', 'explain_function',
+  'list_files', 'write_file', 'delegate_task',
+  'move_mouse', 'click_mouse', 'type_keyboard', 'press_key'
 ]);
 
 // ── Protected file detection ─────────────────────────
@@ -411,13 +413,13 @@ export function stripToolCallBlocks(content: string): string {
   result = result.replace(/<\|tool_call_start\|>[\s\S]*?<\|tool_call_end\|>/g, '');
 
   // Remove function-style tool calls
-  result = result.replace(/\b(?:read_file|edit_file|execute_command|list_symbols|find_references|search_imports|summarize_file|explain_function)\s*\([\s\S]*?\)\s*/g, '');
+  result = result.replace(/\b(?:read_file|edit_file|execute_command|list_symbols|find_references|search_imports|summarize_file|explain_function|list_files|write_file|delegate_task|move_mouse|click_mouse|type_keyboard|press_key)\s*\([\s\S]*?\)\s*/g, '');
 
   // Remove JSON tool call objects
-  result = result.replace(/{[\s\S]*?"type"\s*:\s*"(?:read_file|edit_file|execute_command|list_symbols|find_references|search_imports|summarize_file|explain_function)"[\s\S]*?}/g, '');
+  result = result.replace(/{[\s\S]*?"type"\s*:\s*"(?:read_file|edit_file|execute_command|list_symbols|find_references|search_imports|summarize_file|explain_function|list_files|write_file|delegate_task|move_mouse|click_mouse|type_keyboard|press_key)"[\s\S]*?}/g, '');
 
   // Remove bare JSON after tool names that wasn't caught
-  result = result.replace(/\{[^}]*"(?:filePath|file|path|newContent|content|command|cmd|symbol|module|functionName)"[^}]*\}/g, '');
+  result = result.replace(/\{[^}]*"(?:filePath|file|path|newContent|content|command|cmd|symbol|module|functionName|taskId|text|key|x|y)"[^}]*\}/g, '');
 
   // Remove any leftover XML tags related to tools
   result = result.replace(/<\/?tool_call>/g, '');
@@ -441,8 +443,8 @@ export function hasToolSyntax(content: string): boolean {
     /<\|tool_call_start\|>/.test(content) ||
     /<tool_name>\s*\w+\s*<\/tool_name>/.test(content) ||
     /<arguments>/.test(content) ||
-    /\b(read_file|edit_file|execute_command|list_symbols|find_references|search_imports|summarize_file|explain_function)\s*\(/.test(content) ||
-    /"type"\s*:\s*"(?:read_file|edit_file|execute_command|list_symbols|find_references|search_imports|summarize_file|explain_function)"/.test(content)
+    /\b(read_file|edit_file|execute_command|list_symbols|find_references|search_imports|summarize_file|explain_function|list_files|write_file|delegate_task|move_mouse|click_mouse|type_keyboard|press_key)\s*\(/.test(content) ||
+    /"type"\s*:\s*"(?:read_file|edit_file|execute_command|list_symbols|find_references|search_imports|summarize_file|explain_function|list_files|write_file|delegate_task|move_mouse|click_mouse|type_keyboard|press_key)"/.test(content)
   );
 }
 

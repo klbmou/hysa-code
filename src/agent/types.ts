@@ -28,3 +28,25 @@ export interface Task {
   updatedAt: string;
   mode: AgentMode;
 }
+
+export type SubAgentRole = 'researcher' | 'linter' | 'coder' | 'reviewer';
+
+export type SubAgentState = 'pending' | 'running' | 'resolved' | 'failed';
+
+export interface SubAgentTask {
+  id: string;
+  role: SubAgentRole;
+  instruction: string;
+  targetFiles?: string[];
+  dependencies?: string[];
+  state: SubAgentState;
+}
+
+export interface DelegationResult {
+  taskId: string;
+  role: SubAgentRole;
+  success: boolean;
+  summarizedContext: string;
+  error?: string;
+  iterationsUsed: number;
+}

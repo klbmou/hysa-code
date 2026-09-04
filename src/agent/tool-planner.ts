@@ -85,6 +85,7 @@ export type PlannerTaskKind =
   | 'file_read'
   | 'arabic_explanation'
   | 'os_control'
+  | 'parallel_delegation'
   | 'unknown';
 
 function classifyPlannerTask(text: string): PlannerTaskKind {
@@ -111,6 +112,11 @@ function classifyPlannerTask(text: string): PlannerTaskKind {
   ];
   if (osControlPatterns.some(p => p.test(text))) {
     return 'os_control';
+  }
+
+  const delegatePattern = /\b(?:delegate|parallel|concurrently|sub-agent|تزامن|توازي)\b/i;
+  if (delegatePattern.test(text)) {
+    return 'parallel_delegation';
   }
 
   if (/^hi\b|^hello\b|^hey\b|^thanks\b|^ok\b|^yes\b|^no\b|^good\b|^great\b/i.test(text) && text.split(/\s+/).length < 5) {
@@ -326,6 +332,21 @@ export function planToolActionsForTask(input: {
         memoryReasoning: memoryReasoning || undefined,
       };
     }
+  }
+
+  // Parallel Delegation
+  if (taskKind === 'parallel_delegation') {
+    const info = buildApprovalInfo('delegate_task', { tasks: [] });
+    actions.push({
+      id: nextActionId(),
+      toolName: 'delegate_task',
+      reason: 'User requested parallel task execution',
+      input: {
+        tasks: [{ id: 'task-1', role: 'researcher', instruction: text, state: 'pending' }]
+      },
+      ...info,
+    });
+    if (info.status === 'requires_approval') requiresApproval = true;
   }
 
   // Run tests

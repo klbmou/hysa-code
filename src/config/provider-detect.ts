@@ -66,7 +66,7 @@ async function tryOpenAIRouter(): Promise<BestProviderResult | null> {
         signal: AbortSignal.timeout(DETECT_TIMEOUT_MS),
       });
       if (res.ok || res.status === 401) {
-        const model = process.env.HYSA_OPENAI_ROUTER_MODEL || 'oc/deepseek-v4-flash-free';
+        const model = process.env.HYSA_OPENAI_ROUTER_MODEL || 'auto';
         return { provider: 'openai_router' as ProviderType, model, reason: `9router reachable at ${url}`, openaiRouterBaseUrl: url };
       }
     } catch {
