@@ -441,7 +441,7 @@ describe('D. process hang / timeout / tree-kill', () => {
     const r = await runProcessAsync(process.platform === 'win32' ? 'ping -n 60 127.0.0.1' : 'sleep 60', { shell: 'cmd', timeoutMs: 1200 });
     const elapsed = Date.now() - started;
     assert.equal(r.timedOut, true);
-    assert.notEqual(r.exitCode, null);
+    assert.ok(r.exitCode !== null || r.signal !== null, 'killed process reports an exit code or a signal');
     assert.ok(elapsed < 15000, `kill should be prompt, took ${elapsed}ms`);
     pass++;
   });
