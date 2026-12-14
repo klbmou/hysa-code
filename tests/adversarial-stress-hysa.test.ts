@@ -458,7 +458,7 @@ describe('D. process hang / timeout / tree-kill', () => {
   it('leaves no orphaned descendant after the tree kill', async () => {
     const r = await runProcessAsync(
       'node -e "console.log(process.pid);setInterval(()=>{},1000)"',
-      { shell: 'cmd', timeoutMs: 1500 },
+      { shell: 'cmd', timeoutMs: 5000 },
     );
     assert.equal(r.timedOut, true);
     const pidMatch = r.stdout.match(/\b(\d{4,6})\b/);

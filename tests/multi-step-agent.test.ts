@@ -94,7 +94,7 @@ describe('observe', () => {
     assert.equal(obs.type, 'approval_required');
   });
 
-  it('blocked action detected', () => {
+it('blocked action detected', () => {
     const action: ExecutedActionSummary = {
       actionId: 'act_10', toolName: 'run_command', ok: false,
       summary: 'Blocked by safety policy',
@@ -102,15 +102,44 @@ describe('observe', () => {
     const obs = observe(action);
     assert.equal(obs.type, 'blocked');
   });
+
+  it('dry-run run_command is NOT command_success (would fabricate completion)', () => {
+    const action: ExecutedActionSummary = {
+      actionId: 'act_11', toolName: 'run_command', ok: true,
+      summary: '[DRY-RUN] Would execute: echo hello',
+    };
+    const obs = observe(action);
+    assert.equal(obs.type, 'dry_run');
+  });
+
+  it('approval-skipped run_command is NOT command_failed (was mis-classified)', () => {
+    const action: ExecutedActionSummary = {
+      actionId: 'act_12', toolName: 'run_command', ok: false,
+      summary: 'Action requires approval — use approved=true or dry-run mode',
+      error: 'Approval required',
+    };
+    const obs = observe(action);
+    assert.equal(obs.type, 'approval_required');
+  });
+
+  it('spawn_agent_swarm unapproved maps to approval_required', () => {
+    const action: ExecutedActionSummary = {
+      actionId: 'act_13', toolName: 'spawn_agent_swarm', ok: false,
+      summary: 'Spawn agent swarm requires approval. Use approved=true or dryRun=true to preview',
+      error: 'Approval required for spawn_agent_swarm',
+    };
+    const obs = observe(action);
+    assert.equal(obs.type, 'approval_required');
+  });
 });
 
 // ── Unit: decide ───────────────────────────────────────────────────
 
 describe('decide', () => {
 
-  it('returns COMPLETE when no actions executed', () => {
+it('returns STOP when no actions executed (no evidence of work)', () => {
     const d = decide([], [], 0, 3, 0, 20);
-    assert.equal(d, 'COMPLETE');
+    assert.equal(d, 'STOP');
   });
 
   it('returns CONTINUE when read_file succeeded', () => {
@@ -134,11 +163,11 @@ describe('decide', () => {
     assert.equal(d, 'STOP');
   });
 
-  it('returns COMPLETE when all actions failed', () => {
+it('returns REPLAN when all actions failed', () => {
     const obs = [{ actionId: 'a1', toolName: 'run_command', type: 'command_failed' as const, detail: 'Failed' }];
     const actions = [{ actionId: 'a1', toolName: 'run_command', ok: false, summary: 'Failed', error: 'err' }];
     const d = decide(obs, actions, 0, 3, 1, 20);
-    assert.equal(d, 'COMPLETE');
+    assert.equal(d, 'REPLAN');
   });
 
   it('returns STOP at max iterations', () => {
@@ -151,11 +180,32 @@ describe('decide', () => {
     assert.equal(d, 'STOP');
   });
 
-  it('returns COMPLETE after command_success', () => {
+it('returns COMPLETE after command_success', () => {
     const obs = [{ actionId: 'a1', toolName: 'run_command', type: 'command_success' as const, detail: 'Passed' }];
     const actions = [{ actionId: 'a1', toolName: 'run_command', ok: true, summary: 'Passed' }];
     const d = decide(obs, actions, 0, 3, 1, 20);
     assert.equal(d, 'COMPLETE');
+  });
+
+  it('returns COMPLETE after write_file_success', () => {
+    const obs = [{ actionId: 'a1', toolName: 'write_file', type: 'write_file_success' as const, detail: 'Wrote' }];
+    const actions = [{ actionId: 'a1', toolName: 'write_file', ok: true, summary: 'Wrote file' }];
+    const d = decide(obs, actions, 0, 3, 1, 20);
+    assert.equal(d, 'COMPLETE');
+  });
+
+  it('returns STOP when dry-run evidence only (needs real approval)', () => {
+    const obs = [{ actionId: 'a1', toolName: 'run_command', type: 'dry_run' as const, detail: 'Would execute' }];
+    const actions = [{ actionId: 'a1', toolName: 'run_command', ok: true, summary: '[DRY-RUN] Would execute' }];
+    const d = decide(obs, actions, 0, 3, 1, 20);
+    assert.equal(d, 'STOP');
+  });
+
+  it('does NOT return COMPLETE from dry-run command_success text', () => {
+    const obs = [{ actionId: 'a1', toolName: 'run_command', type: 'command_success' as const, detail: '[DRY-RUN] Would execute: echo hi' }];
+    const actions = [{ actionId: 'a1', toolName: 'run_command', ok: true, summary: '[DRY-RUN] Would execute: echo hi' }];
+    const d = decide(obs, actions, 0, 3, 1, 20);
+    assert.equal(d, 'STOP');
   });
 });
 
@@ -263,12 +313,83 @@ describe('executeMultiStepPlan', () => {
     assert.ok(!result.toolContextForAi.includes('[auto-continue]'));
   });
 
-  it('iteration cap at 3 by default', async () => {
+it('iteration cap at 3 by default', async () => {
     const result = await executeMultiStepPlan({
       userText: 'read the file package.json',
       source: 'test',
     });
     assert.ok(result.iterationsUsed <= 3);
+  });
+
+  it('unapproved command plan stops with approval_required (no fake COMPLETE)', async () => {
+    const result = await executeMultiStepPlan({
+      userText: 'run the build',
+      source: 'test',
+      maxIterations: 1,
+    });
+    assert.equal(result.stoppedReason, 'approval_required');
+    const cmdExecuted = result.allExecutedActions.filter(a => a.toolName === 'run_command');
+    assert.ok(cmdExecuted.length > 0, 'run_command should have been attempted');
+    assert.ok(cmdExecuted.every(a => !a.ok || a.summary.includes('DRY-RUN')), 'No real command may run without approval');
+  });
+
+  it('individually approved run_command executes for real (executeApprovedToolPlan)', async () => {
+    const { executeApprovedToolPlan } = await import('../src/agent/tool-planner.js');
+    const plan = {
+      taskKind: 'run_command',
+      summary: 'run a command',
+      actions: [{
+        id: 'act_x1',
+        toolName: 'run_command',
+        reason: 'echo marker',
+        input: { command: 'echo hysa-approval-marker' },
+        riskLevel: 'safe',
+        approvalPolicy: 'requires_approval',
+        status: 'requires_approval',
+      }],
+      risks: [],
+      requiresApproval: true,
+      blocked: false,
+      nextStep: 'approve',
+    } as const;
+
+    const dry = await executeApprovedToolPlan(plan, { cwd: process.cwd(), approved: false, source: 'test' });
+    assert.equal(dry[0].ok, false);
+    assert.ok(dry[0].error === 'Approval required');
+
+    const real = await executeApprovedToolPlan(plan, { cwd: process.cwd(), approved: false, source: 'test', approvedActionIds: ['act_x1'] });
+    assert.equal(real[0].ok, true);
+    assert.ok(!real[0].summary.includes('DRY-RUN'));
+    assert.ok(real[0].summary.includes('Command completed'), `expected real run, got: ${real[0].summary}`);
+  });
+
+  it('approved command plus evidence completes the run', async () => {
+    const { executeApprovedToolPlan } = await import('../src/agent/tool-planner.js');
+    const plan = {
+      taskKind: 'run_command',
+      summary: 'run a command',
+      actions: [{
+        id: 'act_x2',
+        toolName: 'run_command',
+        reason: 'echo ok',
+        input: { command: 'echo hysa-evidence-ok' },
+        riskLevel: 'safe',
+        approvalPolicy: 'requires_approval',
+        status: 'requires_approval',
+      }],
+      risks: [],
+      requiresApproval: true,
+      blocked: false,
+      nextStep: 'approve',
+    } as const;
+
+    const executed = await executeApprovedToolPlan(plan, { cwd: process.cwd(), approved: false, source: 'test', approvedActionIds: ['act_x2'] });
+    const realOk = executed.filter(a => a.toolName === 'run_command' && a.ok && !a.summary.includes('DRY-RUN'));
+    assert.ok(realOk.length === 1, 'approved command must run for real');
+
+    const obs = realOk.map(a => observe({ actionId: a.actionId, toolName: a.toolName, ok: a.ok, summary: a.summary, error: a.error }));
+    assert.equal(obs[0].type, 'command_success');
+    assert.equal(decide(obs, executed, 1, 3, 1, 20), 'COMPLETE');
   });
 });
 
