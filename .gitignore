@@ -49,3 +49,8 @@ bin/
 dist/
 dist-electron/
 release-builds/
+
+# Generated / runtime state
+.expo/
+hysa-benchmarks/
+.restart_trigger
