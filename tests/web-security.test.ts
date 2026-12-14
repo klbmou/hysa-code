@@ -79,11 +79,14 @@ describe('RateLimiter (unit)', () => {
   });
 
   it('allows after window expires (single key)', () => {
-    const limiter = new RateLimiter({ windowMs: 1, maxRequests: 1 }); // 1ms window
+    let now = 1000;
+    const limiter = new RateLimiter({ windowMs: 1000, maxRequests: 1 }, () => now);
     assert.equal(limiter.check('ip-window').allowed, true);
-    // After the window expires, the next check should reset
-    const result = limiter.check('ip-window');
-    assert.equal(result.allowed, false, 'Should still be limited (1ms window not yet expired)');
+    // Within the window the key stays limited.
+    assert.equal(limiter.check('ip-window').allowed, false, 'Should still be limited inside the window');
+    // After the window expires, the next check resets the bucket.
+    now += 1001;
+    assert.equal(limiter.check('ip-window').allowed, true, 'Should be allowed after the window expires');
   });
 
   it('clear resets all buckets', () => {
