@@ -123,8 +123,8 @@ export async function startWebServer(port = 8787, host?: string): Promise<void> 
   // callers still must present one.
   app.use('/api/nagham', createNaghamRouter({ allowLocalUi: true }));
 
-  app.get('/api/status', (_req, res) => {
-    res.json(getStatus());
+  app.get('/api/status', async (_req, res) => {
+    res.json(await getStatus());
   });
 
   // ── Live log tail (for LogViewer frontend) ──

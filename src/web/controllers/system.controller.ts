@@ -4,7 +4,7 @@ import type { ProviderType, HysaConfig } from "../../config/keys.js";
 import { getProjectInfo } from "../../context/builder.js";
 import { readFile, shouldIgnore } from "../../files/reader.js";
 import { writeFileWithBackup, previewEdit } from "../../files/writer.js";
-import { getGitInfo } from "../../utils/git.js";
+import { getGitInfoAsync } from "../../utils/git.js";
 import { createClient, createSingleClient, categorizeError } from "../../ai/client.js";
 import type { Message } from "../../ai/types.js";
 import { buildSystemPrompt, resolvePromptMode } from "../../prompts/system.js";
@@ -29,13 +29,13 @@ import { selectContext, formatSelectedContext } from "../../brain/context-select
 import { classifyCommand } from "../../utils/commands.js";
 import { workingDir, LOG, supportsVision } from "./chat.controller.js";
 
-export function getStatus(): {
+export async function getStatus(): Promise<{
       provider: string; model: string; tier: string;
       visionCapable: boolean;
       visionModel: string | null;
       textModel: string | null;
       git: { branch: string | null; hasChanges: boolean } | null;
-    } {
+    }> {
     const config = loadConfig();
     if (!config) {
     return { provider: 'not configured', model: '', tier: '', visionCapable: false, visionModel: null, textModel: null, git: null };
@@ -45,7 +45,7 @@ export function getStatus(): {
     const label = PROVIDER_DEFAULTS[prov]?.label || prov;
     const tier = PROVIDER_TIERS[prov];
     const tierLabel = tier ? TIER_LABELS[tier]?.label || '' : '';
-    const gitInfo = getGitInfo(workingDir);
+    const gitInfo = await getGitInfoAsync(workingDir);
     return {
     provider: label,
     model: config.currentModel,
@@ -163,22 +163,36 @@ export function generateContextMap(dir: string = process.cwd()): Record<string, 
   }
   ig.add(['node_modules', '.git', 'dist', 'build', '.cache']);
 
-  function scan(current: string) {
-    const entries = fsNative.readdirSync(current, { withFileTypes: true });
+  const MAX_MAP_FILES = 2000;
+  const MAX_MAP_DEPTH = 10;
+
+  function scan(current: string, depth: number) {
+    if (Object.keys(map).length >= MAX_MAP_FILES || depth > MAX_MAP_DEPTH) return;
+    let entries = [] as fsNative.Dirent[];
+    try {
+      entries = fsNative.readdirSync(current, { withFileTypes: true });
+    } catch {
+      return;
+    }
     for (const entry of entries) {
+      if (Object.keys(map).length >= MAX_MAP_FILES) return;
       const fullPath = path.join(current, entry.name);
       const relPath = path.relative(dir, fullPath).replace(/\\/g, '/');
       
       if (ig.ignores(relPath)) continue;
 
       if (entry.isDirectory()) {
-        scan(fullPath);
+        scan(fullPath, depth + 1);
       } else if (entry.isFile()) {
         // Only read lightweight files
         if (entry.name.match(/\.(tsx?|jsx?|json|md|css|html|yml|yaml|ts|js)$/)) {
-          const content = fsNative.readFileSync(fullPath, 'utf-8');
-          if (content.length < 50000) { // skip massive files
-            map[relPath] = content;
+          try {
+            const content = fsNative.readFileSync(fullPath, 'utf-8');
+            if (content.length < 50000) { // skip massive files
+              map[relPath] = content;
+            }
+          } catch {
+            // skip unreadable files
           }
         }
       }
@@ -186,7 +200,7 @@ export function generateContextMap(dir: string = process.cwd()): Record<string, 
   }
   
   try {
-    scan(dir);
+    scan(dir, 0);
   } catch(e) {}
   
   return map;

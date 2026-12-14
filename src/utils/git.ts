@@ -1,6 +1,7 @@
 import { execSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { runProcessAsync } from './process.js';
 
 export interface GitInfo {
   isRepo: boolean;
@@ -48,6 +49,44 @@ export function getGitInfo(rootDir: string): GitInfo {
     lastGitCheck = Date.now();
     return cachedGitInfo;
   }
+}
+
+let cachedGitInfoAsync: GitInfo | null = null;
+let lastGitCheckAsync = 0;
+
+/**
+ * Async, web-server-safe variant of getGitInfo: no execSync, bounded timeout
+ * and output, and an optional AbortSignal (e.g. when the client disconnects).
+ */
+export async function getGitInfoAsync(rootDir: string, signal?: AbortSignal): Promise<GitInfo> {
+  if (cachedGitInfoAsync && Date.now() - lastGitCheckAsync < GIT_CACHE_TTL) {
+    return cachedGitInfoAsync;
+  }
+
+  const gitRoot = findGitRoot(resolve(rootDir));
+  if (!gitRoot) {
+    cachedGitInfoAsync = { isRepo: false, branch: null, hasChanges: false, lastCommitMessage: null, remoteUrl: null };
+    lastGitCheckAsync = Date.now();
+    return cachedGitInfoAsync;
+  }
+
+  const run = (command: string) =>
+    runProcessAsync(command, { cwd: rootDir, timeoutMs: 5000, maxBufferBytes: 256 * 1024, signal });
+
+  const branchResult = await run('git branch --show-current');
+  const statusResult = await run('git status --porcelain');
+  const logResult = await run('git log -1 --format=%s');
+  const remoteResult = await run('git remote get-url origin');
+
+  cachedGitInfoAsync = {
+    isRepo: true,
+    branch: branchResult.stdout.trim() || null,
+    hasChanges: statusResult.stdout.trim().length > 0,
+    lastCommitMessage: logResult.exitCode === 0 ? logResult.stdout.trim() : null,
+    remoteUrl: remoteResult.exitCode === 0 ? remoteResult.stdout.trim() : null,
+  };
+  lastGitCheckAsync = Date.now();
+  return cachedGitInfoAsync;
 }
 
 export function getCommitSuggestion(rootDir: string): string {
