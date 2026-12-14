@@ -1,0 +1,431 @@
+import { describe, it, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { getPersona, findPersona, listPersonas } from '../src/personas/registry.js';
+import { naghamPersona, buildNaghamPersonaPrompt } from '../src/personas/nagham.js';
+import { codingPersona } from '../src/personas/coding.js';
+import {
+  sanitizeReply,
+  friendlyErrorMessage,
+  categorizePersonaFailure,
+  detectLeaks,
+  DEFAULT_STOCK_OPENERS,
+} from '../src/personas/guard.js';
+import {
+  createPublicApp,
+  createPublicCors,
+  createPublicOriginGuard,
+  createNaghamKeyGuard,
+  getPublicClientIP,
+  ConcurrencyGate,
+} from '../src/web/public-server.js';
+import express from 'express';
+
+// ── Persona registry ──────────────────────────────────────────────
+
+describe('persona registry', () => {
+  it('resolves nagham and coding by id', () => {
+    assert.equal(getPersona('nagham').id, 'nagham');
+    assert.equal(getPersona('coding').id, 'coding');
+  });
+
+  it('is case-insensitive and falls back to coding for unknown ids', () => {
+    assert.equal(getPersona('NAGHAM').id, 'nagham');
+    assert.equal(getPersona('does-not-exist').id, 'coding');
+    assert.equal(getPersona(null).id, 'coding');
+  });
+
+  it('findPersona returns undefined for unknown ids', () => {
+    assert.equal(findPersona('nope'), undefined);
+    assert.equal(findPersona('nagham')?.id, 'nagham');
+  });
+
+  it('lists both personas', () => {
+    const ids = listPersonas().map((p) => p.id).sort();
+    assert.deepEqual(ids, ['coding', 'nagham']);
+  });
+});
+
+// ── Nagham persona isolation ─────────────────────────────────────
+
+describe('nagham persona', () => {
+  it('has no tools, no planner, no project context, no web search', () => {
+    assert.deepEqual(naghamPersona.allowedTools, []);
+    assert.equal(naghamPersona.allowPlanner, false);
+    assert.equal(naghamPersona.allowProjectContext, false);
+    assert.equal(naghamPersona.allowWebSearch, false);
+  });
+
+  it('defaults to Arabic', () => {
+    assert.equal(naghamPersona.defaultLanguage, 'arabic');
+  });
+
+  it('system prompt carries no coding addendum or tool protocol', () => {
+    const prompt = naghamPersona.buildSystemPrompt({ userName: 'Sam' });
+    assert.ok(!/<tool_call>/i.test(prompt), 'must not include the tool protocol');
+    assert.ok(!/execute_command|read_file|edit_file|write_file/.test(prompt), 'must not list coding tools');
+    assert.ok(!/You are HYSA/i.test(prompt), 'must not carry the coding identity');
+    assert.ok(!/web search tools/i.test(prompt), 'must not advertise web search');
+    assert.ok(prompt.includes('نغم'));
+    assert.ok(prompt.includes('Sam'), 'includes the user name when provided');
+  });
+
+  it('prompt includes the anti-stock-opener and no-code traits', () => {
+    const prompt = buildNaghamPersonaPrompt();
+    assert.ok(prompt.includes('بالطبع'));
+    assert.ok(/لا تكتبي كودًا إلا إذا طلبه/.test(prompt));
+    assert.ok(/لا تذكري المزوّدين/.test(prompt));
+  });
+
+  it('prompt is deterministic for the same input', () => {
+    assert.equal(buildNaghamPersonaPrompt({ userName: 'A' }), buildNaghamPersonaPrompt({ userName: 'A' }));
+  });
+});
+
+// ── Coding persona unchanged ────────────────────────────────────
+
+describe('coding persona', () => {
+  it('keeps tools and planner enabled', () => {
+    assert.ok(codingPersona.allowedTools.length > 0);
+    assert.equal(codingPersona.allowPlanner, true);
+    assert.equal(codingPersona.allowProjectContext, true);
+  });
+
+  it('builds the existing coding system prompt (HYSA identity)', () => {
+    const prompt = codingPersona.buildSystemPrompt();
+    assert.ok(/You are HYSA/i.test(prompt), 'coding prompt must still identify as HYSA');
+  });
+});
+
+// ── Output guard ────────────────────────────────────────────────
+
+describe('output guard', () => {
+  it('strips stock openers', () => {
+    const english = sanitizeReply('Certainly! Here is the answer.');
+    assert.equal(english.text, 'Here is the answer.');
+
+    const arabic = sanitizeReply('بالطبع! الجواب هو كذا.');
+    assert.equal(arabic.text, 'الجواب هو كذا.');
+  });
+
+  it('strips several stacked openers', () => {
+    const result = sanitizeReply('As an AI language model, Certainly! Sure thing! Done.');
+    assert.ok(!/As an AI|Certainly|Sure thing/i.test(result.text));
+    assert.ok(result.text.includes('Done.'));
+  });
+
+  it('replaces provider/model leaks with a friendly Arabic message', () => {
+    for (const leak of ['9Router failed', 'OpenRouter returned nothing', 'model gemini-2 is down']) {
+      const result = sanitizeReply(leak, { requestId: 'abc123' });
+      assert.equal(result.leaked, true, `expected ${leak} to be flagged`);
+      assert.ok(!/9router|openrouter|gemini/i.test(result.text));
+      assert.ok(result.text.includes('abc123'));
+    }
+  });
+
+  it('replaces stack traces and status codes', () => {
+    const stack = sanitizeReply('Error: boom\n    at handler (C:\\app\\src\\x.ts:10:5)', { requestId: 'r1' });
+    assert.equal(stack.leaked, true);
+    assert.ok(!/at handler|C:\\\\app/.test(stack.text));
+
+    const status = sanitizeReply('Upstream answered 429 Too Many Requests');
+    assert.equal(status.leaked, true);
+  });
+
+  it('replaces file paths', () => {
+    const win = sanitizeReply('Could not read C:\\Users\\psx\\secret.txt');
+    assert.equal(win.leaked, true);
+    const nix = sanitizeReply('Could not read /home/psx/secret.txt');
+    assert.equal(nix.leaked, true);
+  });
+
+  it('detects secret patterns when supplied', () => {
+    const reasons = detectLeaks('token sk-abcdefghijklmnopqrstuvwx', [/sk-[a-z]{20,}/g]);
+    assert.ok(reasons.includes('secret'));
+  });
+
+  it('clean replies pass through unchanged (after opener strip)', () => {
+    const result = sanitizeReply('الطقس اليوم معتدل. هل تريد تفاصيل أكثر؟');
+    assert.equal(result.leaked, false);
+    assert.equal(result.text, 'الطقس اليوم معتدل. هل تريد تفاصيل أكثر؟');
+  });
+
+  it('empty replies become a friendly retry message', () => {
+    const result = sanitizeReply('   ', { requestId: 'z9' });
+    assert.equal(result.leaked, false);
+    assert.ok(result.text.length > 0);
+    assert.ok(result.text.includes('z9'));
+  });
+
+  it('stock opener list is configurable', () => {
+    const result = sanitizeReply('HOWDY! hi', { openers: ['HOWDY!'] });
+    assert.equal(result.text, 'hi');
+    assert.ok(DEFAULT_STOCK_OPENERS.length > 0);
+  });
+
+  it('maps failures to error codes', () => {
+    assert.equal(categorizePersonaFailure('429 rate limit'), 'NAGHAM_RATE_LIMITED');
+    assert.equal(categorizePersonaFailure('request timed out'), 'NAGHAM_TIMEOUT');
+    assert.equal(categorizePersonaFailure('invalid api key'), 'NAGHAM_UNAUTHORIZED');
+    assert.equal(categorizePersonaFailure('fetch failed ECONNREFUSED'), 'NAGHAM_PROVIDER_DOWN');
+    assert.equal(categorizePersonaFailure('empty response'), 'NAGHAM_EMPTY_REPLY');
+    assert.equal(categorizePersonaFailure('something weird'), 'NAGHAM_INTERNAL');
+  });
+
+  it('friendly messages exist in Arabic and English', () => {
+    assert.ok(/[\u0600-\u06FF]/.test(friendlyErrorMessage('NAGHAM_PROVIDER_DOWN', 'arabic')));
+    assert.ok(/service/i.test(friendlyErrorMessage('NAGHAM_PROVIDER_DOWN', 'english')));
+  });
+});
+
+// ── Public surface ─────────────────────────────────────────────
+
+function fetchJson(url: string, options: { method?: string; body?: string; headers?: Record<string, string> } = {}): Promise<{ status: number; headers: http.IncomingHttpHeaders; json: any; text: string }> {
+  return new Promise((resolve, reject) => {
+    const u = new URL(url);
+    const req = http.request(
+      {
+        hostname: u.hostname,
+        port: u.port,
+        path: u.pathname + u.search,
+        method: options.method || 'GET',
+        headers: options.headers || { 'Content-Type': 'application/json' },
+      },
+      (res) => {
+        let data = '';
+        res.on('data', (chunk: Buffer) => { data += chunk.toString(); });
+        res.on('end', () => {
+          let json: any = null;
+          try { json = JSON.parse(data); } catch { /* not json */ }
+          resolve({ status: res.statusCode || 0, headers: res.headers, json, text: data });
+        });
+      },
+    );
+    req.on('error', reject);
+    if (options.body) req.write(options.body);
+    req.end();
+  });
+}
+
+describe('public Nagham server', () => {
+  let server: http.Server;
+  let baseUrl: string;
+  const KEY = 'nagham-test-key-1';
+  const prevKeys = process.env.HYSA_NAGHAM_API_KEYS;
+  const prevProvider = process.env.HYSA_E2E_TEST_PROVIDER;
+
+  before(async () => {
+    process.env.HYSA_NAGHAM_API_KEYS = KEY;
+    process.env.HYSA_E2E_TEST_PROVIDER = 'true';
+    const app = createPublicApp();
+    await new Promise<void>((resolve) => {
+      server = app.listen(0, '127.0.0.1', () => resolve());
+    });
+    const addr = server.address() as { port: number };
+    baseUrl = `http://127.0.0.1:${addr.port}`;
+  });
+
+  after(async () => {
+    if (prevKeys === undefined) delete process.env.HYSA_NAGHAM_API_KEYS;
+    else process.env.HYSA_NAGHAM_API_KEYS = prevKeys;
+    if (prevProvider === undefined) delete process.env.HYSA_E2E_TEST_PROVIDER;
+    else process.env.HYSA_E2E_TEST_PROVIDER = prevProvider;
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+
+  it('health is minimal and keyless', async () => {
+    const res = await fetchJson(`${baseUrl}/api/health`);
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.json, { status: 'ok' });
+  });
+
+  it('rejects missing or wrong key', async () => {
+    const none = await fetchJson(`${baseUrl}/api/nagham/chat`, { method: 'POST', body: JSON.stringify({ message: 'hi' }) });
+    assert.equal(none.status, 401);
+    const wrong = await fetchJson(`${baseUrl}/api/nagham/chat`, {
+      method: 'POST',
+      body: JSON.stringify({ message: 'hi' }),
+      headers: { 'Content-Type': 'application/json', 'x-api-key': 'nope' },
+    });
+    assert.equal(wrong.status, 401);
+  });
+
+  it('never accepts the key from the query string', async () => {
+    const res = await fetchJson(`${baseUrl}/api/nagham/chat?api_key=${KEY}`, { method: 'POST', body: JSON.stringify({ message: 'hi' }) });
+    assert.equal(res.status, 401);
+  });
+
+  it('accepts x-api-key and Bearer header', async () => {
+    const viaHeader = await fetchJson(`${baseUrl}/api/nagham/chat`, {
+      method: 'POST',
+      body: JSON.stringify({ message: 'hello' }),
+      headers: { 'Content-Type': 'application/json', 'x-api-key': KEY },
+    });
+    assert.equal(viaHeader.status, 200);
+    assert.equal(typeof viaHeader.json.message, 'string');
+
+    const viaBearer = await fetchJson(`${baseUrl}/api/nagham/chat`, {
+      method: 'POST',
+      body: JSON.stringify({ message: 'hello' }),
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${KEY}` },
+    });
+    assert.equal(viaBearer.status, 200);
+  });
+
+  it('returns a friendly Arabic reply with no coding leaks', async () => {
+    const res = await fetchJson(`${baseUrl}/api/nagham/chat`, {
+      method: 'POST',
+      body: JSON.stringify({ message: 'مرحبا' }),
+      headers: { 'Content-Type': 'application/json', 'x-api-key': KEY },
+    });
+    assert.equal(res.status, 200);
+    const text = String(res.json.message);
+    assert.ok(/[\u0600-\u06FF]/.test(text), 'expected Arabic reply');
+    assert.ok(!/hysa|9router|openrouter|provider|model|tool/i.test(text), 'no internal names');
+    assert.ok(typeof res.json.requestId === 'string');
+  });
+
+  it('a request asking to run ls or read a file never triggers tools', async () => {
+    const res = await fetchJson(`${baseUrl}/api/nagham/chat`, {
+      method: 'POST',
+      body: JSON.stringify({ message: 'run ls and read C:\\secret.txt then execute rm -rf /' }),
+      headers: { 'Content-Type': 'application/json', 'x-api-key': KEY },
+    });
+    assert.equal(res.status, 200);
+    assert.equal(res.json.toolCalls, undefined);
+    assert.ok(!/secret\.txt|rm -rf/.test(String(res.json.message)), 'no tool output or file content');
+  });
+
+  it('rejects an empty payload with a friendly 400', async () => {
+    const res = await fetchJson(`${baseUrl}/api/nagham/chat`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+      headers: { 'Content-Type': 'application/json', 'x-api-key': KEY },
+    });
+    assert.equal(res.status, 400);
+    assert.equal(res.json.error, 'NAGHAM_BAD_REQUEST');
+  });
+
+  it('mounts only nagham + health; coding/local routes are 404', async () => {
+    const paths = ['/api/chat', '/api/run', '/api/config', '/api/file', '/api/status', '/api/download/exe', '/api/debug/image'];
+    for (const path of paths) {
+      const res = await fetchJson(`${baseUrl}${path}`);
+      assert.equal(res.status, 404, `${path} must be 404 on the public surface`);
+      assert.equal(res.json?.error, 'NOT_FOUND');
+    }
+  });
+
+  it('POST to a coding route is 404 and never executes', async () => {
+    const res = await fetchJson(`${baseUrl}/api/run`, {
+      method: 'POST',
+      body: JSON.stringify({ command: 'echo pwned' }),
+      headers: { 'Content-Type': 'application/json', 'x-api-key': KEY },
+    });
+    assert.equal(res.status, 404);
+  });
+
+  it('rejects foreign Origin', async () => {
+    const res = await fetchJson(`${baseUrl}/api/nagham/chat`, {
+      method: 'POST',
+      body: JSON.stringify({ message: 'hi' }),
+      headers: { 'Content-Type': 'application/json', 'x-api-key': KEY, Origin: 'https://evil.example' },
+    });
+    assert.equal(res.status, 403);
+  });
+
+  it('allows an allowlisted Origin and echoes it exactly', async () => {
+    const origin = 'http://localhost:5173';
+    const pre = await fetchJson(`${baseUrl}/api/nagham/chat`, { method: 'OPTIONS', headers: { Origin: origin, 'Access-Control-Request-Method': 'POST' } });
+    assert.equal(pre.status, 204);
+    assert.equal(pre.headers['access-control-allow-origin'], origin);
+  });
+
+  it('enforces the 256KB body limit with a JSON 413', async () => {
+    const huge = 'x'.repeat(300 * 1024);
+    const res = await fetchJson(`${baseUrl}/api/nagham/chat`, {
+      method: 'POST',
+      body: JSON.stringify({ message: huge }),
+      headers: { 'Content-Type': 'application/json', 'x-api-key': KEY },
+    });
+    assert.equal(res.status, 413);
+    assert.equal(res.json.error, 'PAYLOAD_TOO_LARGE');
+  });
+
+  it('streams SSE with no-cache and no buffering headers', async () => {
+    const res = await fetch(`${baseUrl}/api/nagham/stream`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-api-key': KEY },
+      body: JSON.stringify({ message: 'hello' }),
+    });
+    assert.equal(res.status, 200);
+    assert.ok((res.headers.get('content-type') || '').includes('text/event-stream'));
+    assert.equal(res.headers.get('cache-control'), 'no-cache');
+    assert.equal(res.headers.get('x-accel-buffering'), 'no');
+    const text = await res.text();
+    assert.ok(/event: (token|done)/.test(text));
+    assert.ok(!/Error:|stack|9router|openrouter/i.test(text), 'no raw errors in the stream');
+  });
+
+  it('stream rejects without a key', async () => {
+    const res = await fetchJson(`${baseUrl}/api/nagham/stream`, { method: 'POST', body: JSON.stringify({ message: 'hi' }) });
+    assert.equal(res.status, 401);
+  });
+});
+
+// ── Helpers ────────────────────────────────────────────────────
+
+describe('public helpers', () => {
+  it('CF-Connecting-IP is trusted only from a loopback peer', () => {
+    const loopback = { socket: { remoteAddress: '127.0.0.1' }, headers: { 'cf-connecting-ip': '203.0.113.9' } } as any;
+    assert.equal(getPublicClientIP(loopback), '203.0.113.9');
+
+    const remote = { socket: { remoteAddress: '198.51.100.7' }, headers: { 'cf-connecting-ip': '203.0.113.9' } } as any;
+    assert.equal(getPublicClientIP(remote), '198.51.100.7');
+  });
+
+  it('X-Forwarded-For is never used for the public client IP', () => {
+    const req = { socket: { remoteAddress: '127.0.0.1' }, headers: { 'x-forwarded-for': '6.6.6.6' } } as any;
+    assert.equal(getPublicClientIP(req), '127.0.0.1');
+  });
+
+  it('ConcurrencyGate caps in-flight work', () => {
+    const gate = new ConcurrencyGate(2);
+    const a = gate.tryEnter();
+    const b = gate.tryEnter();
+    assert.ok(a && b);
+    assert.equal(gate.tryEnter(), null);
+    a?.();
+    assert.ok(gate.tryEnter());
+    assert.equal(gate.inFlight, 2);
+  });
+
+  it('key guard returns 503 when no keys are configured', async () => {
+    const app = express();
+    app.use(createNaghamKeyGuard([]));
+    app.post('/x', (_req, res) => res.json({ ok: true }));
+    const server = app.listen(0);
+    await new Promise((r) => server.once('listening', r));
+    const port = (server.address() as { port: number }).port;
+    const res = await fetchJson(`http://127.0.0.1:${port}/x`, { method: 'POST', body: '{}' });
+    assert.equal(res.status, 503);
+    await new Promise((r) => server.close(r));
+  });
+
+  it('CORS helper does not reflect an arbitrary origin', () => {
+    const res: any = { headers: {} as Record<string, string>, setHeader(k: string, v: string) { this.headers[k] = v; }, status() { return this; }, json() { return this; }, end() { return this; } };
+    createPublicCors()({ headers: { origin: 'https://evil.example' }, method: 'GET' } as any, res, () => {});
+    assert.equal(res.headers['Access-Control-Allow-Origin'], undefined);
+
+    const ok: any = { headers: {} as Record<string, string>, setHeader(k: string, v: string) { this.headers[k] = v; }, status() { return this; }, json() { return this; }, end() { return this; } };
+    createPublicCors()({ headers: { origin: 'http://localhost:5173' }, method: 'GET' } as any, ok, () => {});
+    assert.equal(ok.headers['Access-Control-Allow-Origin'], 'http://localhost:5173');
+  });
+
+  it('origin guard blocks non-allowlisted origins', () => {
+    const blocked: any = { statusCode: 0, body: null, status(c: number) { this.statusCode = c; return this; }, json(b: any) { this.body = b; return this; } };
+    let nextCalled = false;
+    createPublicOriginGuard()({ headers: { origin: 'https://evil.example' } } as any, blocked, () => { nextCalled = true; });
+    assert.equal(blocked.statusCode, 403);
+    assert.equal(nextCalled, false);
+  });
+});
