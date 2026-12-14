@@ -11,6 +11,8 @@ export type ThemeChoice = 'Light' | 'Dark' | 'System Default';
 export type FontSize = 'Small' | 'Medium' | 'Large';
 export type CodeTheme = 'Dracula' | 'GitHub Dark' | 'One Dark';
 
+export type LanguageChoice = 'en' | 'ar' | 'fr';
+
 export interface MemoryFactShape {
   fact: string;
   createdAt: number;
@@ -18,6 +20,7 @@ export interface MemoryFactShape {
 
 export interface UserPreferences {
   theme: string;
+  language: LanguageChoice;
   provider: string;
   model: string;
   memoryFacts: MemoryFactShape[];
@@ -33,9 +36,10 @@ export interface UserPreferences {
 }
 
 const DEFAULTS: UserPreferences = {
-  theme: 'light',
-  provider: 'Ollama',
-  model: 'Dolphin 3',
+  theme: 'dark',
+  language: 'en',
+  provider: 'HYSA',
+  model: 'hysa-pro',
   memoryFacts: [],
   verbosity: 'Balanced',
   tone: 'Friendly / Supportive',
@@ -89,12 +93,14 @@ const VERBOSITY_LEVELS = ['Concise', 'Balanced', 'Detailed'] as const;
 const TONES = ['Professional', 'Friendly / Supportive', 'Witty / Humorous', 'Academic'] as const;
 const CONTEXT_WINDOWS = ['Last 5', 'Last 10', 'Full Context'] as const;
 const THEMES = ['Light', 'Dark', 'System Default'] as const;
+const LANGUAGES = ['en', 'ar', 'fr'] as const;
 const FONT_SIZES = ['Small', 'Medium', 'Large'] as const;
 const CODE_THEMES = ['Dracula', 'GitHub Dark', 'One Dark'] as const;
 
 function sanitize(raw: Record<string, unknown>, current: UserPreferences): UserPreferences {
   return {
     theme: typeof raw.theme === 'string' ? raw.theme.slice(0, 50) : current.theme,
+    language: oneOf(raw.language, LANGUAGES, current.language || 'en'),
     provider: typeof raw.provider === 'string' ? raw.provider.slice(0, 100) : current.provider,
     model: typeof raw.model === 'string' ? raw.model.slice(0, 200) : current.model,
     memoryFacts: sanitizeMemory(raw.memoryFacts),

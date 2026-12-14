@@ -3,7 +3,19 @@ export interface Message {
   content: string;
 }
 
-export type ToolType = 'read_file' | 'edit_file' | 'execute_command' | 'list_symbols' | 'find_references' | 'search_imports' | 'summarize_file' | 'explain_function';
+export type ToolType =
+  | 'read_file'
+  | 'edit_file'
+  | 'execute_command'
+  | 'list_symbols'
+  | 'find_references'
+  | 'search_imports'
+  | 'summarize_file'
+  | 'explain_function'
+  | 'grep_search'
+  | 'read_file_range'
+  | 'replace_block'
+  | 'write_file';
 
 export interface ToolCall {
   type: ToolType;

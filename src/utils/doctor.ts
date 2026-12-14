@@ -170,7 +170,7 @@ async function checkOpenRouterAPI(apiKey?: string, debug = false): Promise<Docto
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       'Authorization': `Bearer ${cleaned.key}`,
-      'HTTP-Referer': 'https://github.com/hysa-code',
+      'HTTP-Referer': 'https://github.com/klbmou/hysa-code',
       'X-Title': 'HYSA Code',
     };
     const res = await withTimeout(
@@ -206,7 +206,7 @@ async function checkOpenRouterDetailed(apiKey: string, debug: boolean): Promise<
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       'Authorization': `Bearer ${cleaned.key}`,
-      'HTTP-Referer': 'https://github.com/hysa-code',
+      'HTTP-Referer': 'https://github.com/klbmou/hysa-code',
       'X-Title': 'HYSA Code',
     };
     const getRes = await withTimeout(
@@ -228,7 +228,7 @@ async function checkOpenRouterDetailed(apiKey: string, debug: boolean): Promise<
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       'Authorization': `Bearer ${cleaned.key}`,
-      'HTTP-Referer': 'https://github.com/hysa-code',
+      'HTTP-Referer': 'https://github.com/klbmou/hysa-code',
       'X-Title': 'HYSA Code',
     };
     const body = JSON.stringify({

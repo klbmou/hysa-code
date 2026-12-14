@@ -1,9 +1,9 @@
-import { execSync } from 'node:child_process';
-import { resolve, normalize } from 'node:path';
 import type { ToolDefinition, ToolRunContext } from './types.js';
-import { classifyCommand, formatCommandOutput } from '../utils/commands.js';
+import { classifyCommand } from '../utils/commands.js';
 import { isDangerousCommand } from './approval.js';
 import { translateCommand } from '../utils/shell.js';
+import { runProcessAsync } from '../utils/process.js';
+import type { ProcessShell } from '../utils/process.js';
 
 const MAX_OUTPUT_SIZE = 5000;
 const MAX_COMMAND_LENGTH = 8192;
@@ -80,38 +80,49 @@ export const runCommandTool: ToolDefinition<RunCommandInput, RunCommandOutput> =
 
     try {
       const translated = translateCommand(cmd);
-      const shell = process.platform === 'win32'
+      const shell: ProcessShell | undefined = process.platform === 'win32'
         ? (translated !== cmd && (translated.includes('Get-') || translated.includes('Select-'))
-          ? 'powershell.exe -NoProfile -Command'
-          : process.env.ComSpec || 'cmd.exe')
-        : undefined;
+          ? 'powershell'
+          : 'cmd')
+        : 'unix';
 
       const timeout = input.timeoutMs ?? 30000;
-      const stdout = execSync(translated, {
-        encoding: 'utf-8',
-        maxBuffer: 10 * 1024 * 1024,
-        cwd: resolve(normalize(context.cwd)),
+      const result = await runProcessAsync(translated, {
+        cwd: context.cwd,
         shell,
-        timeout,
+        timeoutMs: timeout,
       });
 
-      const truncated = stdout.length > MAX_OUTPUT_SIZE;
-      const display = formatCommandOutput(stdout, 80);
+      if (result.timedOut) {
+        return {
+          ok: false,
+          error: `Command timed out after ${timeout}ms and was terminated.`,
+          summary: `Command timed out after ${timeout}ms (terminated)`,
+          output: {
+            command: cmd,
+            stdout: result.stdout.slice(0, MAX_OUTPUT_SIZE),
+            stderr: `Command timed out after ${timeout}ms`,
+            exitCode: result.exitCode,
+            truncated: result.stdout.length > MAX_OUTPUT_SIZE,
+          },
+        };
+      }
 
+      const truncated = result.stdout.length > MAX_OUTPUT_SIZE;
       return {
         ok: true,
         output: {
           command: cmd,
-          stdout: truncated ? stdout.slice(0, MAX_OUTPUT_SIZE) : stdout,
-          stderr: '',
-          exitCode: 0,
+          stdout: truncated ? result.stdout.slice(0, MAX_OUTPUT_SIZE) : result.stdout,
+          stderr: result.stderr,
+          exitCode: result.exitCode,
           truncated,
         },
-        summary: `Command completed (${stdout.length} chars stdout${truncated ? ', truncated' : ''})`,
+        summary: `Command completed (${result.stdout.length} chars stdout${truncated ? ', truncated' : ''})`,
       };
     } catch (err: unknown) {
-      const e = err as Error & { stderr?: string; status?: number };
-      const stderr = e.stderr || e.message || 'Unknown error';
+      const e = err as Error;
+      const stderr = e.message || 'Unknown error';
       const truncated = stderr.length > MAX_OUTPUT_SIZE;
 
       return {
@@ -122,7 +133,7 @@ export const runCommandTool: ToolDefinition<RunCommandInput, RunCommandOutput> =
           command: cmd,
           stdout: '',
           stderr: truncated ? stderr.slice(0, MAX_OUTPUT_SIZE) : stderr,
-          exitCode: e.status ?? 1,
+          exitCode: null,
           truncated,
         },
       };

@@ -13,6 +13,7 @@ export type AgentObservationType =
   | 'command_success'
   | 'command_empty_output'
   | 'approval_required'
+  | 'dry_run'
   | 'blocked'
   | 'write_file_success'
   | 'write_file_skipped'
@@ -82,6 +83,21 @@ const OS_TOOLS = new Set(['move_mouse', 'click_mouse', 'type_keyboard', 'press_k
 
 export function observe(action: ExecutedActionSummary): AgentObservation {
   const { actionId, toolName, ok, summary, error } = action;
+  const detail = error || summary || 'Unknown error';
+  const lower = `${summary} ${error ?? ''}`.toLowerCase();
+
+  // Approval / dry-run / blocked markers take precedence over tool success
+  // classification. An approval-skipped or dry-run "ok" result is NOT evidence
+  // of real work — mapping them to command_success would fabricate completion.
+  if (lower.includes('requires approval') || lower.includes('approval required') || lower.includes('requires manual approval')) {
+    return { actionId, toolName, type: 'approval_required', detail };
+  }
+  if (lower.includes('[dry-run]') || lower.includes('dry-run') || lower.includes('would execute') || lower.includes('would write') || lower.includes('would spawn')) {
+    return { actionId, toolName, type: 'dry_run', detail };
+  }
+  if (lower.includes('blocked action') || lower.includes('blocked by safety') || lower.includes('safety policy')) {
+    return { actionId, toolName, type: 'blocked', detail };
+  }
 
   if (OS_TOOLS.has(toolName)) {
     if (!ok) {
@@ -110,15 +126,15 @@ export function observe(action: ExecutedActionSummary): AgentObservation {
   }
 
   if (ok) {
-    const lower = summary.toLowerCase();
+    const lowerSummary = summary.toLowerCase();
     if (toolName === 'read_file') {
-      if (lower.includes('not found') || lower.includes('empty') || /\b0\s+lines?\b/.test(lower) || lower.includes('no content')) {
+      if (lowerSummary.includes('not found') || lowerSummary.includes('empty') || /\b0\s+lines?\b/.test(lowerSummary) || lowerSummary.includes('no content')) {
         return { actionId, toolName, type: 'file_empty', detail: summary };
       }
       return { actionId, toolName, type: 'file_read_success', detail: summary };
     }
     if (toolName === 'run_command') {
-      if (lower.includes('(empty output)') || lower.includes('no output')) {
+      if (lowerSummary.includes('(empty output)') || lowerSummary.includes('no output')) {
         return { actionId, toolName, type: 'command_empty_output', detail: summary };
       }
       return { actionId, toolName, type: 'command_success', detail: summary };
@@ -144,6 +160,8 @@ export function observe(action: ExecutedActionSummary): AgentObservation {
 
 /**
  * Determine whether the agent should continue, complete, or stop based on observations.
+ * Evidence-gated: COMPLETE requires real (non dry-run, non approval-skipped) execution
+ * evidence; un-approved or dry-run iterations always STOP for user approval.
  */
 export function decide(
   observations: AgentObservation[],
@@ -158,28 +176,37 @@ export function decide(
 
   for (const obs of observations) {
     if (obs.type === 'blocked') return 'BLOCKED';
-    if (obs.type === 'approval_required') return 'STOP';
+    if (obs.type === 'approval_required' || obs.type === 'dry_run') return 'STOP';
   }
 
-  if (executedActions.length === 0) return 'COMPLETE';
+  if (executedActions.length === 0) return 'STOP';
 
-  const hasOsFailure = observations.some(o => o.type === 'os_action_failed');
-  if (hasOsFailure) return 'REPLAN';
+  // Completion evidence must come from REAL execution. Filter out any
+  // dry-run / approval-skipped results so a fabricated "success" can never
+  // trigger COMPLETE — observe() already maps those to dry_run, but this is
+  // a defensive second check for contradictory inputs.
+  const realActions = executedActions.filter(a => {
+    const lower = `${a.summary} ${a.error ?? ''}`.toLowerCase();
+    if (lower.includes('[dry-run]') || lower.includes('dry-run') || lower.includes('would execute') || lower.includes('would write') || lower.includes('would spawn')) return false;
+    if (lower.includes('requires approval') || lower.includes('approval required')) return false;
+    return true;
+  });
+  const hasRealSuccess = realActions.some(a => a.ok);
 
-  const allFailed = executedActions.length > 0 && executedActions.every(a => !a.ok);
-  if (allFailed) return 'COMPLETE';
-
-  const hasReadSuccess = observations.some(o => o.type === 'file_read_success');
-  const hasCommandFail = observations.some(o => o.type === 'command_failed');
   const hasCommandSuccess = observations.some(o => o.type === 'command_success');
+  const hasWriteSuccess = observations.some(o => o.type === 'write_file_success');
   const hasOsSuccess = observations.some(o => o.type === 'os_action_success');
+  const hasReadSuccess = observations.some(o => o.type === 'file_read_success' || o.type === 'list_files_success');
+  const hasCommandFail = observations.some(o => o.type === 'command_failed');
 
-  if (hasReadSuccess) return 'CONTINUE';
+  if (hasRealSuccess && hasCommandSuccess) return 'COMPLETE';
+  if (hasRealSuccess && hasWriteSuccess) return 'COMPLETE';
   if (hasOsSuccess) return 'CONTINUE';
-  if (hasCommandSuccess) return 'COMPLETE';
-  if (hasCommandFail) return 'COMPLETE';
+  if (hasReadSuccess) return 'CONTINUE';
+  if (hasCommandFail) return 'REPLAN';
+  if (observations.some(o => o.type === 'tool_error' || o.type === 'file_read_empty' || o.type === 'os_action_failed')) return 'REPLAN';
 
-  return 'COMPLETE';
+  return 'STOP';
 }
 
 /**
@@ -347,8 +374,9 @@ export function createNextPlan(
   const hasOsFailure = observations.some(o => o.type === 'os_action_failed');
   const hasBlocked = observations.some(o => o.type === 'blocked');
   const hasApprovalStop = observations.some(o => o.type === 'approval_required');
+  const hasDryRun = observations.some(o => o.type === 'dry_run');
 
-  if (hasBlocked || hasApprovalStop) return null;
+  if (hasBlocked || hasApprovalStop || hasDryRun) return null;
   if (priorActions.length === 0) return null;
 
   // OS failure: replan with different approach
@@ -420,6 +448,7 @@ export async function executeMultiStepPlan(input: AgentExecutionInput): Promise<
   const allObservations: AgentObservation[] = [];
   let stoppedReason: AgentCompletionReason = 'completed';
   let lastPlan: AgentToolPlan | null = null;
+  let lastDecision: AgentDecision | null = null;
 
   // ── Gather memory context for planning ──
   const memoryContext = await getMemoryContextForTask({
@@ -433,7 +462,13 @@ export async function executeMultiStepPlan(input: AgentExecutionInput): Promise<
       : createNextPlan(input.userText, (lastPlan as AgentToolPlan).taskKind || '', input.filesMentioned || [], allExecutedActions, allObservations, memoryContext);
 
     if (!plan) {
-      stoppedReason = 'no_new_actions';
+      if (allObservations.some(o => o.type === 'blocked')) {
+        stoppedReason = 'blocked';
+      } else if (allObservations.some(o => o.type === 'approval_required' || o.type === 'dry_run')) {
+        stoppedReason = 'approval_required';
+      } else {
+        stoppedReason = 'no_new_actions';
+      }
       break;
     }
 
@@ -450,7 +485,12 @@ export async function executeMultiStepPlan(input: AgentExecutionInput): Promise<
     lastPlan = plan;
 
     // ── Execute ──
-    const executeContext = { cwd, approved: false, source: input.source as 'cli' | 'web' | 'test' };
+    const executeContext = {
+      cwd,
+      approved: false,
+      source: input.source as 'cli' | 'web' | 'test',
+      approvedActionIds: input.approvedActionIds,
+    };
     const executedActions = await executeApprovedToolPlan(plan, executeContext);
 
     for (const a of executedActions) {
@@ -479,6 +519,7 @@ export async function executeMultiStepPlan(input: AgentExecutionInput): Promise<
     // ── Decide ──
     const totalSoFar = allExecutedActions.length;
     const decision = decide(observations, executedActions, iteration + 1, maxIterations, totalSoFar, maxTotalActions);
+    lastDecision = decision;
 
     steps.push({ iteration, plan, executedActions, observations, decision });
 
@@ -492,7 +533,15 @@ export async function executeMultiStepPlan(input: AgentExecutionInput): Promise<
       continue;
     }
     if (decision === 'STOP') {
-      stoppedReason = 'max_iterations';
+      if (allExecutedActions.length === 0) {
+        stoppedReason = 'no_new_actions';
+      } else if (
+        allObservations.some(o => o.type === 'approval_required' || o.type === 'dry_run')
+      ) {
+        stoppedReason = 'approval_required';
+      } else {
+        stoppedReason = 'max_iterations';
+      }
       break;
     }
     if (decision === 'BLOCKED') {
@@ -501,6 +550,15 @@ export async function executeMultiStepPlan(input: AgentExecutionInput): Promise<
     }
 
     // CONTINUE: loop to next iteration
+  }
+
+  // The loop only exhausts naturally after REPLAN/CONTINUE decisions.
+  if (stoppedReason === 'completed' && lastDecision !== null) {
+    if (lastDecision === 'REPLAN') {
+      stoppedReason = 'replanned';
+    } else if (lastDecision === 'STOP' || lastDecision === 'CONTINUE') {
+      stoppedReason = 'max_iterations';
+    }
   }
 
   if (steps.length === 0) {

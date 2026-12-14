@@ -17,6 +17,12 @@ export interface ProjectInfo {
 let cachedInfo: { data: ProjectInfo; time: number; dir: string } | null = null;
 const CACHE_TTL = 10000;
 
+// Bounds for the synchronous recursive scan so a huge workspace (e.g. a user's
+// home folder opened as workspace root) can never hang the process.
+const MAX_WALK_FILES = 8000;
+const MAX_WALK_DEPTH = 12;
+const MAX_TREE_LINES = 4000;
+
 const IGNORE_DEFAULTS = [
   'node_modules', '.git', 'dist', 'build', '.next', '.cache',
   '__pycache__', '*.pyc', '*.log', '.env', '.env.*',
@@ -58,7 +64,8 @@ function loadGitignore(rootDir: string): ReturnType<typeof ignore> {
   return ig;
 }
 
-function walkDir(dir: string, rootDir: string, ig: ReturnType<typeof ignore>, allFiles: string[], treeLines: string[]): void {
+function walkDir(dir: string, rootDir: string, ig: ReturnType<typeof ignore>, allFiles: string[], treeLines: string[], depth = 0): void {
+  if (allFiles.length >= MAX_WALK_FILES || treeLines.length >= MAX_TREE_LINES) return;
   let entries: string[];
   try {
     entries = readdirSync(dir);
@@ -68,6 +75,7 @@ function walkDir(dir: string, rootDir: string, ig: ReturnType<typeof ignore>, al
 
   entries.sort();
   for (const entry of entries) {
+    if (allFiles.length >= MAX_WALK_FILES || treeLines.length >= MAX_TREE_LINES) return;
     const fullPath = join(dir, entry);
     const relPath = relative(rootDir, fullPath);
 
@@ -76,8 +84,9 @@ function walkDir(dir: string, rootDir: string, ig: ReturnType<typeof ignore>, al
     try {
       const st = statSync(fullPath);
       if (st.isDirectory()) {
+        if (depth >= MAX_WALK_DEPTH) continue;
         treeLines.push(relPath + '/');
-        walkDir(fullPath, rootDir, ig, allFiles, treeLines);
+        walkDir(fullPath, rootDir, ig, allFiles, treeLines, depth + 1);
       } else if (st.isFile()) {
         allFiles.push(relPath);
         treeLines.push(relPath);
