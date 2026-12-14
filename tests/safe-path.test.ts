@@ -69,6 +69,15 @@ describe('resolveInsideRoot', () => {
     assert.equal(codeOf(() => resolveInsideRoot(root, 'file.txt:hidden')), 'WINDOWS_DEVICE_PATH');
   });
 
+  it('rejects Windows reserved device names in any segment', () => {
+    for (const p of ['CON', 'nul', 'src/COM1', 'AUX.txt', 'sub/prn.log', 'LPT9']) {
+      assert.equal(codeOf(() => resolveInsideRoot(root, p)), 'WINDOWS_DEVICE_PATH', `expected ${p} to be rejected`);
+    }
+    // Normal names that merely contain a reserved word stay allowed.
+    assert.equal(codeOf(() => resolveInsideRoot(root, 'src/console.ts')), 'NO_ERROR');
+    assert.equal(codeOf(() => resolveInsideRoot(root, 'nullable.ts')), 'NO_ERROR');
+  });
+
   it('rejects symlink/junction escapes', (t) => {
     const link = join(root, 'link-out');
     try {

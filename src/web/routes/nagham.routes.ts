@@ -1,5 +1,6 @@
 import express from 'express';
 import type { Request, Response, RequestHandler } from 'express';
+import { timingSafeEqual } from 'node:crypto';
 import { getPersona } from '../../personas/registry.js';
 import { friendlyErrorMessage } from '../../personas/guard.js';
 import { RateLimiter } from '../rate-limiter.js';
@@ -7,6 +8,19 @@ import { getPublicClientIP, ConcurrencyGate } from '../public-surface.js';
 import { isRemoteOrProxiedRequest } from '../security.js';
 import { generateNaghamReply, streamNaghamReply } from '../controllers/nagham.controller.js';
 import type { NaghamRequestBody } from '../controllers/nagham.controller.js';
+
+/** Timing-safe key comparison (never short-circuits on content). */
+function keyMatches(provided: string, valid: string): boolean {
+  const a = Buffer.from(provided, 'utf-8');
+  const b = Buffer.from(valid, 'utf-8');
+  if (a.length !== b.length) {
+    // Compare against a same-length buffer so the work done does not depend on
+    // the supplied key's content.
+    timingSafeEqual(b, b);
+    return false;
+  }
+  return timingSafeEqual(a, b);
+}
 
 /**
  * Header-only API key guard for the Nagham surface.
@@ -38,7 +52,7 @@ export function createNaghamKeyGuard(keys: string[], allowLocalUi = false): Requ
       const match = typeof auth === 'string' ? /^Bearer\s+(.+)$/i.exec(auth.trim()) : null;
       if (match) provided = match[1].trim();
     }
-    if (!provided || !keys.includes(provided)) {
+    if (!provided || !keys.some((k) => keyMatches(provided, k))) {
       res.status(401).json({
         ok: false,
         error: 'NAGHAM_UNAUTHORIZED',

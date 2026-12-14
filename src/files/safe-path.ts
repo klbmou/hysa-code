@@ -25,6 +25,21 @@ function isInsideRoot(root: string, target: string): boolean {
   return !rel.startsWith('..') && !isAbsolute(rel);
 }
 
+/**
+ * Windows reserves these names in EVERY directory (CON, NUL, COM1, ...).
+ * Opening them talks to a device rather than a file: reading `CON` can block
+ * on console input (DoS) and writing `NUL`/`PRN` silently goes elsewhere.
+ * The check is case-insensitive and also matches `CON.txt` style names.
+ */
+const WINDOWS_RESERVED_SEGMENT = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
+
+function hasWindowsReservedSegment(raw: string): boolean {
+  return raw
+    .split(/[\\/]/)
+    .map((segment) => segment.trim().replace(/[ .]+$/, ''))
+    .some((segment) => segment.length > 0 && WINDOWS_RESERVED_SEGMENT.test(segment));
+}
+
 function realpathNearestExisting(target: string): string {
   let current = target;
   for (;;) {
@@ -69,6 +84,9 @@ export function resolveInsideRoot(root: string, userPath: string): string {
   }
   if (raw.includes(':')) {
     throw new SafePathError('WINDOWS_DEVICE_PATH', 'Paths containing ":" (drive/stream) are not allowed');
+  }
+  if (hasWindowsReservedSegment(raw)) {
+    throw new SafePathError('WINDOWS_DEVICE_PATH', 'Windows reserved device names are not allowed');
   }
 
   const rootResolved = resolve(normalize(root));
