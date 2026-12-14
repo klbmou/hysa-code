@@ -1,0 +1,26 @@
+{
+  "version": "1.1.0",
+  "version_updated_at": "1970-01-01T00:00:00Z",
+  "remote_url": "https://example.com/owner/repo.git",
+  "sync_status": {
+    "local_commits_ahead": 0,
+    "remote_commit": "none",
+    "local_commit": "none",
+    "git_push_blocked": false,
+    "git_push_reason": "none"
+  },
+  "release": {
+    "v0_0_0": {
+      "tagged": false,
+      "published_on_github": false,
+      "release_url": "https://example.com/owner/repo/releases/tag/v0.0.0",
+      "target": "main"
+    }
+  },
+  "active_focus": "Short description of the current focus",
+  "what_we_did": [],
+  "key_decisions": [],
+  "blocked_items": [],
+  "next_steps": [],
+  "relevant_files": []
+}

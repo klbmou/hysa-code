@@ -17,9 +17,12 @@ Thumbs.db
 .env.*
 .envrc
 
+HYSA_MEMORY.json
+
 # Logs
 *.log
 npm-debug.log*
+logs/
 
 *.tgz
 stdout.txt
