@@ -757,7 +757,7 @@ export function executeReadFileRange(
   if (!rel) return 'Error: missing path parameter';
 
   const filePath = resolve(cwd, normalize(rel));
-  if (!isWithinCwd(filePath, cwd)) {
+  if (!isWithinCwd(rel, cwd) || !isWithinCwd(filePath, cwd)) {
     return `Error: Path "${rel}" is outside the working directory`;
   }
 
@@ -846,7 +846,7 @@ export function executeReplaceBlock(
   if (!rel) return 'Error: missing path parameter';
 
   const filePath = resolve(cwd, normalize(rel));
-  if (!isWithinCwd(filePath, cwd)) {
+  if (!isWithinCwd(rel, cwd) || !isWithinCwd(filePath, cwd)) {
     return `Error: Path "${rel}" is outside the working directory`;
   }
 
@@ -946,7 +946,7 @@ export function executeWriteFile(
   const content = String(rawContent);
 
   const filePath = resolve(cwd, normalize(rel));
-  if (!isWithinCwd(filePath, cwd)) {
+  if (!isWithinCwd(rel, cwd) || !isWithinCwd(filePath, cwd)) {
     return `Error: Path "${rel}" is outside the working directory`;
   }
 

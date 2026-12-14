@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { resolveInsideRoot, isSafePathError, SafePathError } from '../src/files/safe-path.js';
 import { readFileSafe, shouldIgnore } from '../src/files/reader.js';
+import { isWithinCwd } from '../src/ai/tools.js';
 import { previewEditSafe, writeFileWithBackupSafe } from '../src/files/writer.js';
 
 let root: string;
@@ -133,5 +134,21 @@ describe('shouldIgnore (directory segments only)', () => {
     assert.equal(shouldIgnore(join(fakeRoot, '.envrc'), fakeRoot), false);
     assert.equal(shouldIgnore(join(fakeRoot, 'package-lock.json'), fakeRoot), true);
     assert.equal(shouldIgnore(join(fakeRoot, 'src', 'debug.log'), fakeRoot), true);
+  });
+});
+
+describe('isWithinCwd (cross-platform)', () => {
+  it('rejects Windows drive paths and backslash traversal on every platform', () => {
+    const cwd = process.cwd();
+    assert.equal(isWithinCwd('C:\\Windows\\System32\\drivers\\etc\\hosts', cwd), false);
+    assert.equal(isWithinCwd('\\\\server\\share\\x', cwd), false);
+    assert.equal(isWithinCwd('.\\..\\outside.txt', cwd), false);
+    assert.equal(isWithinCwd('src/../../outside.txt', cwd), false);
+  });
+
+  it('still accepts real in-workspace paths', () => {
+    const cwd = process.cwd();
+    assert.equal(isWithinCwd('src/index.ts', cwd), true);
+    assert.equal(isWithinCwd(join(cwd, 'src', 'index.ts'), cwd), true);
   });
 });
