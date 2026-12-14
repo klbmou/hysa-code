@@ -127,7 +127,21 @@ try {
   try {
     $out = cmd /c "node ./node_modules/tsx/dist/cli.mjs $tmpFile 2>&1"
     Write-Result "classifier refuses compound dangerous command even when approved" $(if ($LASTEXITCODE -eq 0 -and ($out -match 'ok: false')) { 'OK' } else { 'FAIL' }) "exit=$LASTEXITCODE out=$out"
-  } finally {
+  # 19. Static isolation: the public surface never imports the coding pipeline.
+  $publicFiles = @(
+    "src\web\public-server.ts",
+    "src\web\public-surface.ts",
+    "src\web\routes\nagham.routes.ts",
+    "src\web\controllers\nagham.controller.ts"
+  )
+  $forbidden = 'chat\.controller|ai/planner|tools/registry|files/(reader|writer)|web/workspace|run-command|multi-step-agent|task-classifier'
+  $violations = @()
+  foreach ($f in $publicFiles) {
+    $matches = Select-String -Path $f -Pattern "^import .*($forbidden)" -ErrorAction SilentlyContinue
+    if ($matches) { $violations += $matches }
+  }
+  Write-Result "public surface imports no coding pipeline, tools, or files" $(if ($violations.Count -eq 0) { 'OK' } else { 'FAIL' }) ($violations | ForEach-Object { "$($_.Path):$($_.LineNumber) $($_.Line)" } | Out-String)
+} finally {
     if (Test-Path $tmpFile) { Remove-Item $tmpFile -Force }
   }
 
