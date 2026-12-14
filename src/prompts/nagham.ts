@@ -19,9 +19,8 @@ export function isNaghamClient(app: unknown): boolean {
 
 /**
  * Legacy entry point kept for existing callers. The persona registry is the
- * single source of truth; Nagham has no project context (workspace is ignored
- * by design), so only the user name is forwarded.
+ * single source of truth.
  */
 export function buildNaghamSystemPrompt(options: NaghamPromptOptions = {}): string {
-  return naghamPersona.buildSystemPrompt({ userName: options.userName });
+  return naghamPersona.buildSystemPrompt({ userName: options.userName, workspace: options.workspace });
 }

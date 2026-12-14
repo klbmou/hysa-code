@@ -34,6 +34,19 @@ export function buildNaghamPersonaPrompt(options: PersonaPromptOptions = {}): st
     parts.push(`## عن المستخدم\nاسمه ${userName}. ناديه باسمه عند المناسبة فقط، من دون مبالغة.`);
   }
 
+  // Workspace context is never injected automatically (allowProjectContext is
+  // false); it is included only when a caller explicitly provides it.
+  const workspace = options.workspace;
+  if (workspace) {
+    const details: string[] = [];
+    if (workspace.type) details.push(`نوع المشروع: ${workspace.type}`);
+    if (typeof workspace.fileCount === 'number') details.push(`عدد الملفات: ${workspace.fileCount}`);
+    if (workspace.tree?.trim()) details.push(`شجرة الملفات:\n${workspace.tree.trim()}`);
+    if (details.length > 0) {
+      parts.push(`## سياق مساحة العمل\n${details.join('\n')}`);
+    }
+  }
+
   return parts.join('\n\n');
 }
 

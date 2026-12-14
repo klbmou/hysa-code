@@ -81,6 +81,17 @@ describe('nagham persona', () => {
   it('prompt is deterministic for the same input', () => {
     assert.equal(buildNaghamPersonaPrompt({ userName: 'A' }), buildNaghamPersonaPrompt({ userName: 'A' }));
   });
+
+  it('legacy prompt module delegates to the registry (single source of truth)', async () => {
+    const legacy = await import('../src/prompts/nagham.js');
+    assert.equal(legacy.NAGHAM_APP_ID, 'nagham');
+    assert.equal(legacy.buildNaghamSystemPrompt({ userName: 'Sam' }), naghamPersona.buildSystemPrompt({ userName: 'Sam' }));
+    const prompt = legacy.buildNaghamSystemPrompt({ workspace: { type: 'node', fileCount: 3, tree: 'src/' } });
+    assert.ok(!/<tool_call>/i.test(prompt), 'legacy path must not re-add the tool protocol');
+    assert.ok(prompt.includes('src/'), 'explicitly provided workspace context is still honored');
+    assert.equal(legacy.isNaghamClient('NAGHAM'), true);
+    assert.equal(legacy.isNaghamClient('coding'), false);
+  });
 });
 
 // ── Coding persona unchanged ────────────────────────────────────
