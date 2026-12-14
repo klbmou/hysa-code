@@ -1,5 +1,52 @@
 # Changelog
 
+## v2.0.1 (Hardening)
+
+Security and reliability hardening. Several changes close previously open
+behavior, so they are **breaking** for anyone relying on the old permissive
+defaults (unrestricted CORS, unauthenticated public access, unconfined file
+paths, unapproved command execution).
+
+### Security
+- Web API: fail-closed public access guard with timing-safe key comparison; the
+  `api_key` query parameter is no longer accepted.
+- Web API: default-deny CORS allowlist (with `Vary: Origin`) and an origin guard
+  in every mode; host guard and local-only guard added.
+- Web API: mutating/debug endpoints blocked outside local access; startup
+  assertion requires `HYSA_PUBLIC_API_KEY` in production/tunnel mode.
+- Web API: `getClientIP` only trusts forwarded headers when `HYSA_TRUST_PROXY`
+  is set.
+- `/api/config` redacts stored API keys; `/api/health` detail is local-only.
+- `/api/run` now goes through the command tool (classifier + approval); dangerous
+  commands remain blocked.
+- File tools: path traversal protection (empty/NUL/absolute/`..`/Windows device
+  paths/symlink escapes) in read, write, tree and preview controllers.
+- Tool plans are bound to a workspace-scoped SHA-256 hash; execution requires a
+  matching hash and only runs explicitly approved action IDs.
+
+### Fixed
+- `shouldIgnore` is segment-aware, so files such as `src/rebuild.ts` and
+  `docs/build-notes.md` are no longer ignored by mistake.
+- Provider fallback continues after a rate-limited attempt instead of aborting
+  the chain; 9Router cooldowns stay model-scoped. `auto` requires discovery
+  health.
+- Express error handler returns JSON (413/400/500) instead of HTML stack traces.
+- Watchdog timers are unref'd so test processes can exit cleanly.
+
+### Changed
+- Deprecated `oc/deepseek-v4-flash-free` replaced by the stable gateway model in
+  defaults and model lists.
+- `web/package.json` version aligned with the root package (single source of
+  truth: root `package.json`).
+- Repository metadata points at https://github.com/klbmou/hysa-code.
+
+### Removed
+- Tracked `HYSA_MEMORY.json` (personal working state); ship
+  `HYSA_MEMORY.example.json` instead and keep the real file git-ignored.
+- `logs/`, root `scratch_refactor.mjs`, a refactor diff dump, and the redundant
+  `docs/brain.zip` (its unique documents were extracted into `docs/brain/`).
+- Stale root reports moved to `docs/archive/`.
+
 ## v2.0.0 (Release)
 
 ### Web UI Overhaul & AI Sync
