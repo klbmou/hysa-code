@@ -119,6 +119,7 @@ async function probeProvider(provider: ProviderType, model: string, config: Hysa
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(), 8000);
+    timer.unref?.();
     try {
       const client = createSingleClient(provider, model, config.apiKeys as Record<string, string>, config.ollamaBaseUrl || '', config.localOpenAiBaseUrl || '', config.localOpenAiModel || '', config);
       const probeResult = await client.sendMessage([{ role: 'user', content: 'ping' }], '', ac.signal);
@@ -133,7 +134,10 @@ async function probeProvider(provider: ProviderType, model: string, config: Hysa
     } catch {
       clearTimeout(timer);
       if (forNinerouter && attempt < maxAttempts) {
-        await new Promise(r => setTimeout(r, 3000));
+        await new Promise<void>(r => {
+          const sleep = setTimeout(r, 3000);
+          sleep.unref?.();
+        });
         continue;
       }
     }
