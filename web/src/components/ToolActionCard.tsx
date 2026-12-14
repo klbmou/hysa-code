@@ -42,9 +42,18 @@ interface ToolActionCardProps {
   onReject: (actionId: string) => void;
 }
 
+const HIL_GATE_RE = /HIL gate \((advisory|strict)\)[:\s]*([^.;]*)/i;
+
+function extractHilNotice(text?: string): { level: string; message: string } | undefined {
+  const m = text && text.match(HIL_GATE_RE);
+  if (m) return { level: m[1], message: m[2].trim() };
+  return undefined;
+}
+
 export default function ToolActionCard({ action, approved, rejected, result, onApprove, onReject }: ToolActionCardProps) {
   const isBlocked = action.status === 'blocked';
   const isDecided = approved || rejected;
+  const hilNotice = extractHilNotice(result?.outputPreview || result?.summary);
 
   return (
     <div className={`tool-action-card${isBlocked ? ' blocked' : ''}${result ? ' has-result' : ''}`}>
@@ -59,6 +68,10 @@ export default function ToolActionCard({ action, approved, rejected, result, onA
       </div>
 
       <div className="tool-action-reason">{action.reason}</div>
+
+      {action.approvalRequired && !isDecided && !result && !isBlocked && (
+        <div className="tool-action-approval-chip">Approval required — will not execute without your consent</div>
+      )}
 
       {action.inputPreview && (
         <div className="tool-action-input">{action.inputPreview}</div>
@@ -106,6 +119,12 @@ export default function ToolActionCard({ action, approved, rejected, result, onA
           </div>
           {result.outputPreview && (
             <div className="tool-action-result-output">{result.outputPreview}</div>
+          )}
+          {hilNotice && (
+            <div className={`tool-action-hil gate-${hilNotice.level}`}>
+              <span className="tool-action-hil-label">HIL gate ({hilNotice.level})</span>
+              {hilNotice.message}
+            </div>
           )}
           {result.error && (
             <div className="tool-action-result-error">{result.error}</div>

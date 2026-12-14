@@ -76,7 +76,7 @@ export default function MermaidViewer({ chart }: MermaidViewerProps) {
   }
 
   return (
-    <div className="mermaid-container" style={{ margin: '12px 0', background: 'rgba(15, 23, 42, 0.6)', border: '1px solid rgba(255, 255, 255, 0.08)', borderRadius: '12px', padding: '16px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '10px' }}>
+    <div className="mermaid-container" style={{ margin: '12px 0', background: '#1e1f20', border: '1px solid #2d2f31', borderRadius: '12px', padding: '16px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '10px' }}>
       <div 
         ref={containerRef} 
         style={{ width: '100%', display: 'flex', justifyContent: 'center', overflowX: 'auto' }} 
