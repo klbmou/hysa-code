@@ -145,9 +145,9 @@ describe('output guard', () => {
   });
 
   it('replaces file paths', () => {
-    const win = sanitizeReply('Could not read C:\\Users\\psx\\secret.txt');
+    const win = sanitizeReply('Could not read C:\\Users\\someone\\secret.txt');
     assert.equal(win.leaked, true);
-    const nix = sanitizeReply('Could not read /home/psx/secret.txt');
+    const nix = sanitizeReply('Could not read /home/someone/secret.txt');
     assert.equal(nix.leaked, true);
   });
 
