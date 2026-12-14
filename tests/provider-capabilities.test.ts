@@ -118,25 +118,26 @@ describe('provider capability routing', () => {
     }
   });
 
-  it('openai_router prefers configured currentModel over task priority for simple_chat', () => {
-    const config = mockConfig({ currentProvider: 'openai_router', currentModel: 'oc/deepseek-v4-flash-free', apiKeys: { openai: 'sk-test' }, openaiRouterBaseUrl: 'http://router' } as unknown as Partial<HysaConfig>);
+  it('openai_router prefers configured currentModel for simple_chat', () => {
+    const config = mockConfig({ currentProvider: 'openai_router', currentModel: 'qw/qwen3-coder-plus', apiKeys: { openai: 'sk-test' }, openaiRouterBaseUrl: 'http://router' } as unknown as Partial<HysaConfig>);
     const candidates = getCandidatesForTask('simple_chat', config, neverHealthy());
-    const first = candidates[0];
-    assert.equal(first.provider, 'openai_router', 'first candidate should be from openai_router');
-    assert.equal(first.model, 'oc/deepseek-v4-flash-free', 'configured model should appear before qw/qwen3-coder-flash despite fast priority');
-    const qwenFastIdx = candidates.findIndex(c => c.model === 'qw/qwen3-coder-flash');
-    const configuredIdx = candidates.findIndex(c => c.model === 'oc/deepseek-v4-flash-free');
-    assert.ok(qwenFastIdx > configuredIdx, 'qw/qwen3-coder-flash (fast) should come after configured oc/deepseek-v4-flash-free (balanced)');
+    const routerCandidates = candidates.filter(c => c.provider === 'openai_router');
+    assert.equal(routerCandidates.length, 1, 'only the configured router model is routable today');
+    assert.equal(routerCandidates[0].model, 'qw/qwen3-coder-plus', 'configured router model should be used');
   });
 
-  it('openai_router configured model is first candidate even when other model has faster priority', () => {
-    const config = mockConfig({ currentProvider: 'openai_router', currentModel: 'oc/deepseek-v4-flash-free', apiKeys: { openai: 'sk-test' }, openaiRouterBaseUrl: 'http://router' } as unknown as Partial<HysaConfig>);
+  it('openai_router configured model is the first overall candidate when not deprecated', () => {
+    const config = mockConfig({ currentProvider: 'openai_router', currentModel: 'oc/nemotron-3-super-free', apiKeys: { openai: 'sk-test' }, openaiRouterBaseUrl: 'http://router' } as unknown as Partial<HysaConfig>);
     const candidates = getCandidatesForTask('simple_chat', config, neverHealthy());
     const first = candidates[0];
-    assert.equal(first.model, 'oc/deepseek-v4-flash-free', 'oc/deepseek-v4-flash-free (balanced) should sort before qw/qwen3-coder-flash (fast)');
-    const openAiGptIdx = candidates.findIndex(c => c.model === 'openai/gpt-4o-mini');
-    const configuredIdx = candidates.findIndex(c => c.model === 'oc/deepseek-v4-flash-free');
-    assert.ok(configuredIdx < openAiGptIdx, 'configured deepseek model should sort before openai/gpt-4o-mini');
+    assert.equal(first.provider, 'openai_router', 'configured current provider should come first');
+    assert.equal(first.model, 'oc/nemotron-3-super-free', 'configured model should win over registry priorities');
+  });
+
+  it('openai_router deprecated models are never candidates', () => {
+    const config = mockConfig({ currentProvider: 'openai_router', currentModel: 'oc/deepseek-v4-flash-free', apiKeys: { openai: 'sk-test' }, openaiRouterBaseUrl: 'http://router' } as unknown as Partial<HysaConfig>);
+    const candidates = getCandidatesForTask('simple_chat', config, neverHealthy());
+    assert.equal(candidates.some(c => c.model === 'oc/deepseek-v4-flash-free'), false);
   });
 
   it('openai_router configured currentModel is respected even when not in registry', () => {
@@ -147,19 +148,15 @@ describe('provider capability routing', () => {
     assert.equal(first.model, 'unknown/custom-model', 'custom model not in registry should be added and sorted first');
   });
 
-  it('end-to-end: getCandidatesForTask + buildAttemptPlan returns configured model first for simple_chat', () => {
-    const config = mockConfig({ currentProvider: 'openai_router', currentModel: 'oc/deepseek-v4-flash-free', apiKeys: { openai: 'sk-test' }, openaiRouterBaseUrl: 'http://router' } as unknown as Partial<HysaConfig>);
+  it('end-to-end: getCandidatesForTask + buildAttemptPlan keeps configured model first for simple_chat', () => {
+    const config = mockConfig({ currentProvider: 'openai_router', currentModel: 'qw/qwen3-coder-plus', apiKeys: { openai: 'sk-test' }, openaiRouterBaseUrl: 'http://router' } as unknown as Partial<HysaConfig>);
     const candidates = getCandidatesForTask('simple_chat', config, neverHealthy());
     const taskRouted = applyTaskBasedRouting(candidates, 'simple_chat', 'hi', config);
     const attempts = buildAttemptPlan(taskRouted, 'simple_chat', 6);
     assert.ok(attempts.length > 0, 'should have at least one attempt');
     const first = attempts[0];
     assert.equal(first.provider, 'openai_router', 'first attempt should be openai_router');
-    assert.equal(first.model, 'oc/deepseek-v4-flash-free', 'first attempt should be configured model oc/deepseek-v4-flash-free, not qw/qwen3-coder-flash');
-    assert.ok(attempts.some(c => c.model === 'qw/qwen3-coder-flash'), 'qw/qwen3-coder-flash should still be in candidate list as fallback');
-    const configuredIdx = attempts.findIndex(c => c.model === 'oc/deepseek-v4-flash-free');
-    const qwenIdx = attempts.findIndex(c => c.model === 'qw/qwen3-coder-flash');
-    assert.ok(configuredIdx < qwenIdx, 'configured model should sort before qw/qwen3-coder-flash');
+    assert.equal(first.model, 'qw/qwen3-coder-plus', 'first attempt should be the configured model');
   });
 });
 

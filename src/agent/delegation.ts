@@ -1,9 +1,13 @@
 import { executeMultiStepPlan } from './multi-step-agent.js';
 import type { SubAgentTask, DelegationResult } from './types.js';
 
+export type MultiStepPlanExecutor = (input: Parameters<typeof executeMultiStepPlan>[0]) => ReturnType<typeof executeMultiStepPlan>;
+
 export class TaskGraphOrchestrator {
   private activeTasks: Map<string, SubAgentTask> = new Map();
   private results: Map<string, DelegationResult> = new Map();
+
+  constructor(private readonly executor: MultiStepPlanExecutor = executeMultiStepPlan) {}
 
   /**
    * Executes a directed acyclic graph of tasks.
@@ -67,7 +71,7 @@ export class TaskGraphOrchestrator {
         depContext = `\n\nDependencies completed:\n` + depResults.map(r => `[${r.taskId}] Findings: ${r.summarizedContext}`).join('\n');
       }
 
-      const result = await executeMultiStepPlan({
+      const result = await this.executor({
         userText: `[Role: ${task.role}] ${task.instruction}${depContext}`,
         source: 'test',
         maxIterations: 2, 

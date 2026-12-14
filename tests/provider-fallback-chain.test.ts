@@ -1,4 +1,4 @@
-import { afterEach, describe, it } from 'node:test';
+﻿import { afterEach, describe, it } from 'node:test';
 import * as assert from 'node:assert/strict';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 
@@ -55,8 +55,8 @@ interface MockNinerouterOptions {
 async function startMockNinerouter(port = 0, options: MockNinerouterOptions = {}): Promise<{ server: Server; rootUrl: string; apiBaseUrl: string; chatModels: string[] }> {
   const chatModels: string[] = [];
   const models = options.models ?? [
-    'oc/deepseek-v4-flash-free',
     'gemini/gemini-3.1-flash-lite-preview',
+    'gemini/gemini-2.0-flash-lite',
   ];
   const visionModels = options.visionModels ?? ['gemini/gemini-3.1-flash-lite-preview'];
   const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
@@ -101,7 +101,7 @@ async function startRateLimitedRouter(): Promise<{ server: Server; apiBaseUrl: s
   const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
     const path = new URL(req.url || '/', 'http://localhost').pathname;
     if (req.method === 'GET' && path === '/v1/models') {
-      return writeJson(res, 200, { data: [{ id: 'oc/deepseek-v4-flash-free' }] });
+      return writeJson(res, 200, { data: [{ id: 'gemini/gemini-3.1-flash-lite-preview' }] });
     }
     if (req.method === 'POST' && path === '/v1/chat/completions') {
       return writeJson(res, 429, { error: { message: '429 FreeUsageLimitError' } });
@@ -178,7 +178,7 @@ describe('provider fallback chain', () => {
 
     assert.equal(candidates.some(c => c.provider === 'ninerouter' && c.model === 'auto'), false);
     assert.equal(candidates.some(c => c.provider === 'ninerouter' && c.model.startsWith('openai/')), false);
-    assert.equal(candidates.some(c => c.provider === 'ninerouter' && c.model === 'oc/deepseek-v4-flash-free'), true);
+    assert.equal(candidates.some(c => c.provider === 'ninerouter' && c.model === 'gemini/gemini-3.1-flash-lite-preview'), true);
   });
 
   it('orders fallback as direct free providers, then 9Router, then configured online providers, then local', () => {
@@ -240,17 +240,18 @@ describe('provider fallback chain', () => {
         return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { 'Content-Type': 'application/json' } });
       }
       if (url === 'http://localhost:20128/v1/models') {
-        return new Response(JSON.stringify({ data: [{ id: 'oc/deepseek-v4-flash-free' }] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        return new Response(JSON.stringify({ data: [{ id: 'gemini/gemini-3.1-flash-lite-preview' }] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
       }
       return originalFetch(input, init);
     }) as typeof fetch;
     try {
       const config = mockConfig({
         currentProvider: 'openai_router',
-        currentModel: 'oc/deepseek-v4-flash-free',
+        currentModel: 'qw/qwen3-coder-plus',
         apiKeys: {},
         openaiRouterBaseUrl: 'http://127.0.0.1:1/v1',
         ninerouterBaseUrl: undefined,
+        ninerouterModel: 'gemini/gemini-3.1-flash-lite-preview',
       });
 
       const discovery = await hydrateNinerouterConfig(config, { force: true });
@@ -258,8 +259,8 @@ describe('provider fallback chain', () => {
       assert.equal(discovery?.available, true);
       assert.equal(config.currentProvider, 'openai_router', 'HYSA_PROVIDER=ninerouter should not be required');
       assert.equal(config.ninerouterBaseUrl, 'http://localhost:20128/v1');
-      assert.equal(config.ninerouterModel, 'oc/deepseek-v4-flash-free');
-      assert.ok(config.ninerouterModels?.includes('oc/deepseek-v4-flash-free'));
+      assert.equal(config.ninerouterModel, 'gemini/gemini-3.1-flash-lite-preview');
+      assert.ok(config.ninerouterModels?.includes('gemini/gemini-3.1-flash-lite-preview'));
       assert.equal(process.env.HYSA_PROVIDER, undefined);
     } finally {
       globalThis.fetch = originalFetch;
@@ -270,13 +271,13 @@ describe('provider fallback chain', () => {
     const routerServer = await startRateLimitedRouter();
     const nr = await startMockNinerouter();
     process.env.NINEROUTER_URL = nr.rootUrl;
-    process.env.HYSA_9ROUTER_CHAT_MODEL = 'oc/deepseek-v4-flash-free';
+    process.env.HYSA_9ROUTER_CHAT_MODEL = 'gemini/gemini-3.1-flash-lite-preview';
     process.env.HYSA_MODEL_MAX_ATTEMPTS = '8';
 
     try {
       const config = mockConfig({
         currentProvider: 'openai_router',
-        currentModel: 'oc/deepseek-v4-flash-free',
+        currentModel: 'qw/qwen3-coder-plus',
         apiKeys: {},
         openaiRouterBaseUrl: routerServer.apiBaseUrl,
         ninerouterBaseUrl: undefined,
@@ -288,26 +289,26 @@ describe('provider fallback chain', () => {
 
       assert.equal(result.message, 'ninerouter ok');
       assert.equal(result.provider, '9Router');
-      assert.equal(result.model, 'oc/deepseek-v4-flash-free');
-      assert.deepEqual(nr.chatModels, ['oc/deepseek-v4-flash-free']);
+      assert.equal(result.model, 'gemini/gemini-3.1-flash-lite-preview');
+      assert.deepEqual(nr.chatModels, ['gemini/gemini-3.1-flash-lite-preview']);
       assert.equal(config.currentProvider, 'openai_router', 'manual HYSA_PROVIDER=ninerouter should not be required');
-      assert.ok(getFallbackEvents().some(e => e.reason === 'Fallback: 9Router / oc/deepseek-v4-flash-free'));
+      assert.ok(getFallbackEvents().some(e => e.reason === 'Fallback: 9Router / gemini/gemini-3.1-flash-lite-preview'));
     } finally {
       await close(routerServer.server);
       await close(nr.server);
     }
   });
 
-  it('9Router DeepSeek rate limit triggers Gemini model fallback from discovered models without a manual env var', async () => {
+  it('9Router primary model rate limit triggers Gemini model fallback from discovered models without a manual env var', async () => {
     const routerServer = await startRateLimitedRouter();
     const nr = await startMockNinerouter(0, {
       models: [
-        'oc/deepseek-v4-flash-free',
         'gemini/gemini-3.1-flash-lite-preview',
+        'gemini/gemini-2.0-flash-lite',
         'nvidia/z-ai/glm4.7',
       ],
       responses: {
-        'oc/deepseek-v4-flash-free': {
+        'gemini/gemini-3.1-flash-lite-preview': {
           status: 429,
           body: { error: { type: 'FreeUsageLimitError', message: 'free usage limit reached', provider: 'opencode' } },
         },
@@ -320,7 +321,7 @@ describe('provider fallback chain', () => {
     try {
       const config = mockConfig({
         currentProvider: 'openai_router',
-        currentModel: 'oc/deepseek-v4-flash-free',
+        currentModel: 'qw/qwen3-coder-plus',
         apiKeys: {},
         openaiRouterBaseUrl: routerServer.apiBaseUrl,
         ninerouterBaseUrl: undefined,
@@ -331,14 +332,14 @@ describe('provider fallback chain', () => {
       const result = await router.sendMessage([{ role: 'user', content: 'hello' }], 'system');
 
       assert.equal(result.provider, '9Router');
-      assert.equal(result.model, 'gemini/gemini-3.1-flash-lite-preview');
+      assert.equal(result.model, 'gemini/gemini-2.0-flash-lite');
       assert.deepEqual(nr.chatModels, [
-        'oc/deepseek-v4-flash-free',
         'gemini/gemini-3.1-flash-lite-preview',
+        'gemini/gemini-2.0-flash-lite',
       ]);
       assert.ok(config.ninerouterModels?.includes('gemini/gemini-3.1-flash-lite-preview'), 'discovered /v1/models should populate fallback models');
       assert.equal(process.env.HYSA_PROVIDER, undefined, 'manual HYSA_PROVIDER=ninerouter should not be required');
-      assert.ok(getFallbackEvents().some(e => e.reason.includes('selected 9Router fallback model: gemini/gemini-3.1-flash-lite-preview')));
+      assert.ok(getFallbackEvents().some(e => e.reason.includes('selected 9Router fallback model: gemini/gemini-2.0-flash-lite')));
     } finally {
       await close(routerServer.server);
       await close(nr.server);
@@ -349,19 +350,19 @@ describe('provider fallback chain', () => {
     const routerServer = await startRateLimitedRouter();
     const nr = await startMockNinerouter(0, {
       models: [
-        'oc/deepseek-v4-flash-free',
+        'gemini/gemini-3.1-flash-lite-preview',
         'gemini/gemini-3-flash-preview',
         'nvidia/z-ai/glm4.7',
       ],
     });
     process.env.NINEROUTER_URL = nr.rootUrl;
     process.env.HYSA_9ROUTER_MAX_MODEL_ATTEMPTS = '8';
-    markModelCooldown('ninerouter', 'oc/deepseek-v4-flash-free', '429 FreeUsageLimitError', 120, 'rate_limit');
+    markModelCooldown('ninerouter', 'gemini/gemini-3.1-flash-lite-preview', '429 FreeUsageLimitError', 120, 'rate_limit');
 
     try {
       const config = mockConfig({
         currentProvider: 'openai_router',
-        currentModel: 'oc/deepseek-v4-flash-free',
+        currentModel: 'qw/qwen3-coder-plus',
         apiKeys: {},
         openaiRouterBaseUrl: routerServer.apiBaseUrl,
         ninerouterBaseUrl: undefined,
@@ -383,7 +384,7 @@ describe('provider fallback chain', () => {
   it('reports unavailable only after all discovered 9Router chat models fail', async () => {
     const routerServer = await startRateLimitedRouter();
     const models = [
-      'oc/deepseek-v4-flash-free',
+      'gemini/gemini-3.1-flash-lite-preview',
       'gemini/gemini-2.0-flash-lite',
       'nvidia/z-ai/glm4.7',
     ];
@@ -400,7 +401,7 @@ describe('provider fallback chain', () => {
     try {
       const config = mockConfig({
         currentProvider: 'openai_router',
-        currentModel: 'oc/deepseek-v4-flash-free',
+        currentModel: 'qw/qwen3-coder-plus',
         apiKeys: {},
         openaiRouterBaseUrl: routerServer.apiBaseUrl,
         ninerouterBaseUrl: undefined,
@@ -423,7 +424,7 @@ describe('provider fallback chain', () => {
     delete process.env.HYSA_ENABLE_LOCAL_FALLBACK;
     const config = mockConfig({
       currentProvider: 'openai_router',
-      currentModel: 'oc/deepseek-v4-flash-free',
+      currentModel: 'qw/qwen3-coder-plus',
       apiKeys: {},
       openaiRouterBaseUrl: 'http://127.0.0.1:1/v1',
       ninerouterBaseUrl: 'http://localhost:20128/v1',
@@ -442,14 +443,14 @@ describe('provider fallback chain', () => {
     // Create a healthy 9Router server for fallback
     const nr = await startMockNinerouter();
     process.env.NINEROUTER_URL = nr.rootUrl;
-    process.env.HYSA_9ROUTER_CHAT_MODEL = 'oc/deepseek-v4-flash-free';
+    process.env.HYSA_9ROUTER_CHAT_MODEL = 'gemini/gemini-3.1-flash-lite-preview';
     process.env.HYSA_CHAT_TIMEOUT_MS = '500';
     process.env.HYSA_MODEL_MAX_ATTEMPTS = '8';
 
     try {
       const config = mockConfig({
         currentProvider: 'openai_router',
-        currentModel: 'oc/deepseek-v4-flash-free',
+        currentModel: 'qw/qwen3-coder-plus',
         apiKeys: {},
         openaiRouterBaseUrl: timeoutRouter.apiBaseUrl,
         ninerouterBaseUrl: undefined,
@@ -462,7 +463,7 @@ describe('provider fallback chain', () => {
       // Must succeed via 9Router fallback
       assert.equal(result.message, 'ninerouter ok');
       assert.equal(result.provider, '9Router');
-      assert.equal(result.model, 'oc/deepseek-v4-flash-free');
+      assert.equal(result.model, 'gemini/gemini-3.1-flash-lite-preview');
 
       // Verify fallback events recorded the timeout and switch
       const events = getFallbackEvents();
@@ -478,19 +479,19 @@ describe('provider fallback chain', () => {
     }
   });
 
-  it('all providers timeout — final error shown only after every fallback fails', async () => {
+  it('all providers timeout â€” final error shown only after every fallback fails', async () => {
     // Both openai_router and 9Router servers hang on POST (both timeout)
     const router1 = await startTimeoutRouter();
     const nrHanging = await startTimeoutRouter();
     process.env.NINEROUTER_URL = nrHanging.rootUrl;
-    process.env.HYSA_9ROUTER_CHAT_MODEL = 'oc/deepseek-v4-flash-free';
+    process.env.HYSA_9ROUTER_CHAT_MODEL = 'gemini/gemini-3.1-flash-lite-preview';
     process.env.HYSA_CHAT_TIMEOUT_MS = '500';
     process.env.HYSA_MODEL_MAX_ATTEMPTS = '8';
 
     try {
       const config = mockConfig({
         currentProvider: 'openai_router',
-        currentModel: 'oc/deepseek-v4-flash-free',
+        currentModel: 'qw/qwen3-coder-plus',
         apiKeys: {},
         openaiRouterBaseUrl: router1.apiBaseUrl,
         ninerouterBaseUrl: undefined,
@@ -522,10 +523,10 @@ async function startTimeoutRouter(): Promise<{ server: Server; apiBaseUrl: strin
   const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
     const path = new URL(req.url || '/', 'http://localhost').pathname;
     if (req.method === 'GET' && path === '/v1/models') {
-      return writeJson(res, 200, { data: [{ id: 'oc/deepseek-v4-flash-free' }] });
+      return writeJson(res, 200, { data: [{ id: 'gemini/gemini-3.1-flash-lite-preview' }] });
     }
     if (req.method === 'POST' && path === '/v1/chat/completions') {
-      // Never respond — simulate timeout
+      // Never respond â€” simulate timeout
       return;
     }
     return writeJson(res, 404, { error: 'not found' });
@@ -535,4 +536,8 @@ async function startTimeoutRouter(): Promise<{ server: Server; apiBaseUrl: strin
   const actualPort = typeof address === 'object' && address ? address.port : 0;
   return { server, apiBaseUrl: `http://127.0.0.1:${actualPort}/v1` };
 }
+
+
+
+
 

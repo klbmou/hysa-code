@@ -78,6 +78,9 @@ export interface HysaConfig {
   textModel?: string;
   visionModel?: string;
   userName?: string;
+  hysaModel?: string;
+  /** Enable the deterministic code-quality & UI enhancer. Defaults to on. */
+  codeEnhancer?: boolean;
 }
 
 export const PROVIDER_CATEGORIES: Record<ProviderType, ProviderCategory> = {
@@ -122,7 +125,7 @@ export const PROVIDER_DEFAULTS: Record<ProviderType, { model: string; label: str
   hysa_ai: { model: 'hysa-coder-lite', label: 'HYSA AI' },
   anthropic_proxy: { model: 'claude-3-5-sonnet-latest', label: 'Anthropic Proxy' },
   openai_router: { model: 'gpt-4o-mini', label: 'OpenAI Router' },
-   ninerouter: { model: 'oc/deepseek-v4-flash-free', label: '9Router' },
+  ninerouter: { model: STABLE_NINEROUTER_FALLBACK_MODEL, label: '9Router' },
 };
 
 export const PROVIDER_MODELS: Record<ProviderType, string[]> = {
@@ -163,8 +166,8 @@ export const PROVIDER_MODELS: Record<ProviderType, string[]> = {
   puter: ['gpt-4o-mini'],
   hysa_ai: ['hysa-coder-lite', 'hysa-coder', 'hysa-fast'],
   anthropic_proxy: ['claude-3-5-sonnet-latest', 'claude-3-opus-latest', 'claude-3-haiku-latest'],
-  openai_router: ['qw/qwen3-coder-flash', 'oc/deepseek-v4-flash-free', 'qw/qwen3-coder-plus', 'oc/nemotron-3-super-free', 'deepseek/deepseek-chat', 'openai/gpt-4o-mini', 'cc/claude-sonnet-4-6'],
-   ninerouter: ['oc/deepseek-v4-flash-free', 'auto'],
+  openai_router: ['qw/qwen3-coder-flash', STABLE_NINEROUTER_FALLBACK_MODEL, 'qw/qwen3-coder-plus', 'oc/nemotron-3-super-free', 'deepseek/deepseek-chat', 'openai/gpt-4o-mini', 'cc/claude-sonnet-4-6'],
+  ninerouter: [STABLE_NINEROUTER_FALLBACK_MODEL, 'auto'],
 };
 
 export type ProviderTier = 'free_api' | 'local_free' | 'premium_api' | 'experimental_free';

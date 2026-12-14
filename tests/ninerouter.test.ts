@@ -30,14 +30,15 @@ describe('ninerouter integration', () => {
     assert.ok(ninerouterIdx > openrouterIdx, 'ninerouter should appear after openrouter');
   });
 
-  it('default 9Router chat model is oc/deepseek-v4-flash-free', () => {
-    assert.equal(PROVIDER_DEFAULTS.ninerouter.model, 'oc/deepseek-v4-flash-free', 'default should be safe model');
+  it('default 9Router chat model is the stable gateway-verified fallback', () => {
+    assert.equal(PROVIDER_DEFAULTS.ninerouter.model, 'gemini/gemini-3.1-flash-lite-preview', 'default should be a live model');
   });
 
-  it('9Router supports both deepseek and auto models', () => {
+  it('9Router exposes the stable model and auto option', () => {
     const models = PROVIDER_MODELS.ninerouter;
-    assert.ok(models.includes('oc/deepseek-v4-flash-free'), 'should include deepseek model');
+    assert.ok(models.includes('gemini/gemini-3.1-flash-lite-preview'), 'should include stable model');
     assert.ok(models.includes('auto'), 'should include auto option');
+    assert.equal(models.includes('oc/deepseek-v4-flash-free'), false, 'deprecated model must not be offered');
   });
 
   it('auto model is not used by default', () => {

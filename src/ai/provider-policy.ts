@@ -194,7 +194,7 @@ export function providerModelHasActiveCredentials(provider: string, model: strin
       ...(config.ninerouterModels ?? []),
       ...(config.ninerouterVisionModels ?? []),
     ].map(m => m.trim().toLowerCase()));
-    if (isAutoModel(normalizedModel)) return config.ninerouterAutoHealthChecked === true || discoveredModels.size === 0;
+    if (isAutoModel(normalizedModel)) return config.ninerouterAutoHealthChecked === true;
     if (discoveredModels.has(normalizedModel)) return true;
     if (discoveredModels.size > 0) return false;
     if (isOpenAiRoutedModel(normalizedModel)) return !!config.apiKeys.openai;

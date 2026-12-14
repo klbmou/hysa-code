@@ -1,17 +1,12 @@
-import { test } from 'node:test';
+﻿import { test } from 'node:test';
 import assert from 'node:assert';
 import { TaskGraphOrchestrator } from '../src/agent/delegation.js';
 import type { SubAgentTask } from '../src/agent/types.js';
 
-// Mock executeMultiStepPlan so we don't actually call AI in this deterministic test
-import * as multiStepModule from '../src/agent/multi-step-agent.js';
-
 test('TaskGraphOrchestrator resolves dependencies correctly', async (t) => {
-  const orchestrator = new TaskGraphOrchestrator();
   const executionOrder: string[] = [];
 
-  // Mocking executeMultiStepPlan
-  (multiStepModule as any).executeMultiStepPlan = async (input: any) => {
+  const orchestrator = new TaskGraphOrchestrator(async (input: any) => {
     // Extract task ID from role roughly
     const roleMatch = input.userText.match(/\[Role: (.*?)\]/);
     if (roleMatch) executionOrder.push(roleMatch[1]);
@@ -25,7 +20,7 @@ test('TaskGraphOrchestrator resolves dependencies correctly', async (t) => {
       toolContextForAi: 'mocked context',
       iterationsUsed: 1
     };
-  };
+  });
 
   const tasks: SubAgentTask[] = [
     { id: 'task-1', role: 'researcher-1', instruction: 'do task 1', state: 'pending' },
@@ -44,14 +39,12 @@ test('TaskGraphOrchestrator resolves dependencies correctly', async (t) => {
 });
 
 test('TaskGraphOrchestrator fails dependent tasks if dependency fails', async (t) => {
-  const orchestrator = new TaskGraphOrchestrator();
-
-  (multiStepModule as any).executeMultiStepPlan = async (input: any) => {
+  const orchestrator = new TaskGraphOrchestrator(async (input: any) => {
     if (input.userText.includes('failer')) {
       return { stoppedReason: 'max_iterations' }; // acts as failure since success checks for 'completed'
     }
     return { stoppedReason: 'completed', allExecutedActions: [], toolContextForAi: 'mock', iterationsUsed: 1 };
-  };
+  });
 
   const tasks: SubAgentTask[] = [
     { id: 't1', role: 'failer', instruction: 'will fail', state: 'pending' },
@@ -67,3 +60,4 @@ test('TaskGraphOrchestrator fails dependent tasks if dependency fails', async (t
   assert.strictEqual(depRes?.success, false);
   assert.ok(depRes?.error?.includes('Dependency t1 failed'), 'Should contain specific dependency failure message');
 });
+
