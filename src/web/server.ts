@@ -119,7 +119,9 @@ export async function startWebServer(port = 8787, host?: string): Promise<void> 
   app.use('/api', rateLimitRoute(generalLimiter, '/api/*'));
 
   // Nagham persona surface: isolated router, never the coding chat pipeline.
-  app.use('/api/nagham', createNaghamRouter());
+  // The local UI is same-origin loopback, so it needs no key; remote/proxied
+  // callers still must present one.
+  app.use('/api/nagham', createNaghamRouter({ allowLocalUi: true }));
 
   app.get('/api/status', (_req, res) => {
     res.json(getStatus());

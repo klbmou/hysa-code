@@ -4,15 +4,25 @@ import { getPersona } from '../../personas/registry.js';
 import { friendlyErrorMessage } from '../../personas/guard.js';
 import { RateLimiter } from '../rate-limiter.js';
 import { getPublicClientIP, ConcurrencyGate } from '../public-surface.js';
+import { isRemoteOrProxiedRequest } from '../security.js';
 import { generateNaghamReply, streamNaghamReply } from '../controllers/nagham.controller.js';
 import type { NaghamRequestBody } from '../controllers/nagham.controller.js';
 
 /**
  * Header-only API key guard for the Nagham surface.
  * Keys are never accepted from the query string.
+ *
+ * With `allowLocalUi`, a direct loopback request (no proxy headers) may pass
+ * without a key: that is the same-origin local web UI, and no key is ever
+ * shipped to the browser. Any remote or proxied request still needs a key.
  */
-export function createNaghamKeyGuard(keys: string[]): RequestHandler {
+export function createNaghamKeyGuard(keys: string[], allowLocalUi = false): RequestHandler {
   return (req: Request, res: Response, next) => {
+    if (allowLocalUi && !isRemoteOrProxiedRequest(req)) {
+      res.locals.naghamKey = 'local-ui';
+      next();
+      return;
+    }
     if (keys.length === 0) {
       res.status(503).json({
         ok: false,
@@ -49,6 +59,8 @@ export function getNaghamApiKeys(raw?: string): string[] {
 
 export interface NaghamRouterOptions {
   keys?: string[];
+  /** Allow the same-origin local UI (direct loopback, no proxy headers) without a key. */
+  allowLocalUi?: boolean;
 }
 
 /**
@@ -63,7 +75,7 @@ export function createNaghamRouter(options: NaghamRouterOptions = {}): express.R
   const perKeyLimiter = new RateLimiter({ windowMs: persona.rateLimits.windowMs, maxRequests: persona.rateLimits.perKeyMaxRequests });
   const gate = new ConcurrencyGate(persona.rateLimits.maxConcurrency);
 
-  const keyGuard = createNaghamKeyGuard(keys);
+  const keyGuard = createNaghamKeyGuard(keys, options.allowLocalUi === true);
 
   const limitGuard: RequestHandler = (req, res, next) => {
     const ip = getPublicClientIP(req);

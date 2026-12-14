@@ -516,9 +516,24 @@ describe('coding server nagham mount', () => {
     await new Promise<void>((r) => server.close(() => r()));
   });
 
-  it('coding server exposes /api/nagham/chat with the key guard', async () => {
-    const noKey = await fetchJson(`${baseUrl}/api/nagham/chat`, { method: 'POST', body: JSON.stringify({ message: 'hi' }) });
-    assert.equal(noKey.status, 401);
+  it('coding server lets the same-origin local UI reach /api/nagham/chat without a key', async () => {
+    // Direct loopback, no proxy headers: the local web UI. No key is shipped
+    // to the browser, so the guard must not require one here.
+    const local = await fetchJson(`${baseUrl}/api/nagham/chat`, { method: 'POST', body: JSON.stringify({}) });
+    assert.equal(local.status, 400);
+    assert.equal(local.json.error, 'NAGHAM_BAD_REQUEST');
+  });
+
+  it('coding server still requires a key for proxied requests', async () => {
+    const proxied = await fetchJson(`${baseUrl}/api/nagham/chat`, {
+      method: 'POST',
+      body: JSON.stringify({ message: 'hi' }),
+      headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '6.6.6.6' },
+    });
+    assert.equal(proxied.status, 401);
+    // The coding server's public access guard may reject first; either way a
+    // proxied caller without a key must never reach the persona.
+    assert.ok(['NAGHAM_UNAUTHORIZED', 'PUBLIC_ACCESS_KEY_REQUIRED'].includes(proxied.json.error));
 
     const keyed = await fetchJson(`${baseUrl}/api/nagham/chat`, {
       method: 'POST',
