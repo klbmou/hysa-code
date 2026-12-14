@@ -89,6 +89,13 @@ export function resolveInsideRoot(root: string, userPath: string): string {
     throw new SafePathError('WINDOWS_DEVICE_PATH', 'Windows reserved device names are not allowed');
   }
 
+  // Backslash is a separator on Windows but a plain character on POSIX, so
+  // `.\..\outside.txt` would slip past the resolve() check on Linux. Reject
+  // any parent-directory segment in either separator form, on every platform.
+  if (raw.split(/[\\/]/).some((segment) => segment === '..')) {
+    throw new SafePathError('PATH_TRAVERSAL', 'Path contains a parent-directory segment');
+  }
+
   const rootResolved = resolve(normalize(root));
   const candidate = resolve(rootResolved, raw);
 

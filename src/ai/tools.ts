@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, writeFileSync, statSync, readdirSync, mkdirSync } from 'node:fs';
-import { resolve, normalize, relative, join, extname, dirname } from 'node:path';
+import { resolve, normalize, relative, join, extname, dirname, isAbsolute } from 'node:path';
 import type { ToolCall, ToolType } from './types.js';
 
 const VALID_TOOL_TYPES = new Set<string>([
@@ -507,6 +507,18 @@ const EXCLUDED_DIRS = new Set([
 ]);
 
 export function isWithinCwd(targetPath: string, cwd: string): boolean {
+  if (typeof targetPath !== 'string' || !targetPath.trim()) return false;
+  const raw = targetPath.trim();
+  // UNC/device paths are never acceptable, on any platform.
+  if (raw.startsWith('\\\\') || raw.startsWith('//')) return false;
+  // For non-absolute inputs, apply the checks that differ per platform:
+  // a Windows drive path is not absolute on POSIX, and backslash is a literal
+  // character there, so "C:\..." and ".\..\x" must be rejected explicitly.
+  if (!isAbsolute(raw)) {
+    if (/^[A-Za-z]:/.test(raw) || raw.includes(':')) return false;
+    if (raw.split(/[\\/]/).some((segment) => segment === '..')) return false;
+  }
+
   const resolved = resolve(cwd, normalize(targetPath));
   const resolvedCwd = resolve(cwd);
   const rel = relative(resolvedCwd, resolved);
