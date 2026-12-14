@@ -25,11 +25,10 @@ function buildTestApp() {
     res.end();
   });
 
-  app.get('/api/debug/image', async (req, res) => {
+app.get('/api/debug/image', async (req, res) => {
     const prompt = (req.query.prompt as string) || 'cat';
-    const encodedPrompt = encodeURIComponent(prompt);
-    const imageUrl = `https://image.pollinations.ai/prompt/${encodedPrompt}?width=1024&height=1024&nofeed=true`;
-    res.json({ ok: true, prompt, encodedPrompt, imageUrl });
+    const dataUrl = `data:image/png;base64,${Buffer.from(`image:${prompt}`).toString('base64')}`;
+    res.json({ ok: true, prompt, imageUrl: dataUrl, imageDataUrl: dataUrl, provider: 'test' });
   });
 
   app.get('/api/debug/search', async (req, res) => {
@@ -38,11 +37,11 @@ function buildTestApp() {
     res.json({ ok: true, query: q, provider: 'tavily', resultCount: 2, results: [{ title: 'Result 1', url: 'https://example.com/1', snippet: 'Snippet 1' }, { title: 'Result 2', url: 'https://example.com/2', snippet: 'Snippet 2' }] });
   });
 
-  app.post('/api/image/generate', async (req, res) => {
+app.post('/api/image/generate', async (req, res) => {
     const { prompt } = req.body as { prompt: string };
     if (!prompt) return res.status(400).json({ error: 'Missing prompt' });
-    const encodedPrompt = encodeURIComponent(prompt);
-    res.json({ imageUrl: `https://image.pollinations.ai/prompt/${encodedPrompt}?width=1024&height=1024&nofeed=true` });
+    const dataUrl = `data:image/png;base64,${Buffer.from(`image:${prompt}`).toString('base64')}`;
+    res.json({ imageUrl: dataUrl, imageDataUrl: dataUrl, provider: 'test', model: 'test' });
   });
 
   // Catch-all for unmatched /api/* — must return JSON, never HTML
@@ -114,8 +113,8 @@ describe('Web server routes', () => {
     assert.equal(res.status, 200, `Expected 200, got ${res.status}. Body: ${res.text?.slice(0, 200)}`);
     assert.ok(res.json, 'Response should be parseable JSON');
     assert.ok(res.json.ok === true, `Expected ok:true, got ${JSON.stringify(res.json)}`);
-    assert.ok(res.json.imageUrl, 'Should contain imageUrl');
-    assert.ok(res.json.imageUrl.startsWith('https://image.pollinations.ai/prompt/'), 'imageUrl should be Pollinations URL');
+assert.ok(res.json.imageUrl, 'Should contain imageUrl');
+    assert.ok(res.json.imageUrl.startsWith('data:image/png;base64,'), 'imageUrl should be a data URL');
     // Verify content-type is JSON, not HTML
     const ct = res.headers['content-type'] || '';
     assert.ok(!ct.includes('text/html'), `Should not be HTML, got content-type: ${ct}`);
@@ -129,8 +128,8 @@ describe('Web server routes', () => {
     });
     assert.equal(res.status, 200, `Expected 200, got ${res.status}`);
     assert.ok(res.json, 'Response should be JSON');
-    assert.ok(res.json.imageUrl, 'Should contain imageUrl');
-    assert.ok(res.json.imageUrl.startsWith('https://image.pollinations.ai/prompt/'));
+assert.ok(res.json.imageUrl, 'Should contain imageUrl');
+    assert.ok(res.json.imageUrl.startsWith('data:image/png;base64,'));
   });
 
   it('3. Unknown /api/not-real returns JSON 404, not HTML', async () => {
@@ -197,7 +196,7 @@ describe('Web server routes', () => {
     assert.equal(res.json.path, '/api/unknown-route');
   });
 
-  it('8. Frontend /imagine flow: safeFetchJson returns ok for working endpoint', async () => {
+it('8. Frontend /imagine flow: safeFetchJson returns ok for working endpoint', async () => {
     // Test the POST endpoint the frontend /imagine path calls
     const res = await fetchJson(`${baseUrl}/api/image/generate`, {
       method: 'POST',
@@ -206,7 +205,7 @@ describe('Web server routes', () => {
     });
     assert.equal(res.status, 200);
     assert.ok(res.json.imageUrl);
-    assert.ok(res.json.imageUrl.includes('test%20cat'));
+    assert.ok(res.json.imageUrl.startsWith('data:image/png;base64,'));
   });
 
   it('9. GET /api/status returns JSON with provider info', async () => {

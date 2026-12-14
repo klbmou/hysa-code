@@ -1,4 +1,6 @@
-import { app, BrowserWindow, dialog } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain } from 'electron';
+import { fileURLToPath } from 'node:url';
+import { dirname, join, resolve } from 'node:path';
 import { startWebServer } from '../web/server.js';
 
 const PORT = parseInt(process.env.PORT || '10000', 10);
@@ -7,34 +9,18 @@ const SERVER_TIMEOUT_MS = 15000;
 const REMOTE_URL = process.env.HYSA_REMOTE_URL || '';
 const IS_REMOTE_CLIENT = !!REMOTE_URL;
 const UPDATE_CHECK_URL = process.env.HYSA_UPDATE_URL || 'http://localhost:10000/api/version';
+const __dirname = dirname(fileURLToPath(import.meta.url));
+
+function preloadPath(): string {
+  return resolve(__dirname, '..', '..', 'electron', 'preload.cjs');
+}
 
 let mainWindow: BrowserWindow | null = null;
 let updateDownloaded = false;
 
 async function checkForUpdates(): Promise<void> {
-  try {
-    const res = await fetch(UPDATE_CHECK_URL);
-    if (!res.ok) return;
-    const remote = await res.json() as { version: string; downloadUrl?: string };
-    const local = app.getVersion();
-    if (remote.version && remote.version !== local && remote.downloadUrl) {
-      console.log(`  [HYSA Updater] Update available: ${local} → ${remote.version}`);
-      const result = await dialog.showMessageBox({
-        type: 'info',
-        title: 'Update Available',
-        message: `HYSA v${remote.version} is available (you have v${local}).`,
-        detail: 'Would you like to download the update now?',
-        buttons: ['Download', 'Later'],
-        defaultId: 0,
-      });
-      if (result.response === 0) {
-        const { shell } = require('electron');
-        shell.openExternal(remote.downloadUrl!);
-      }
-    }
-  } catch {
-    // Update check failed silently — server might be starting
-  }
+  // Auto-updater checks disabled to prevent version mismatch popups
+  return;
 }
 
 function createWindow(): void {
@@ -46,6 +32,7 @@ function createWindow(): void {
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
+      preload: preloadPath(),
     },
   });
 
@@ -54,7 +41,6 @@ function createWindow(): void {
 
   mainWindow.once('ready-to-show', () => {
     mainWindow?.show();
-    if (!IS_REMOTE_CLIENT) checkForUpdates();
   });
 
   mainWindow.on('closed', () => {
@@ -77,6 +63,26 @@ async function waitForServer(port: number, host: string, timeoutMs: number): Pro
   }
   throw lastError || new Error(`Server did not start within ${timeoutMs}ms`);
 }
+
+// Native "Open Folder" picker surfaced to the renderer via preload.cjs.
+ipcMain.handle('dialog:open-directory', async () => {
+  try {
+    const options: Electron.OpenDialogOptions = {
+      title: 'Select HYSA Workspace Folder',
+      properties: ['openDirectory', 'createDirectory'],
+    };
+    const result = mainWindow
+      ? await dialog.showOpenDialog(mainWindow, options)
+      : await dialog.showOpenDialog(options);
+    if (result.canceled || !result.filePaths || result.filePaths.length === 0) {
+      return null;
+    }
+    return result.filePaths[0];
+  } catch (err) {
+    console.error('[HYSA Desktop] Folder dialog failed:', err);
+    return null;
+  }
+});
 
 app.whenReady().then(async () => {
   if (IS_REMOTE_CLIENT) {

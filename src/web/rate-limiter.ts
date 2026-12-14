@@ -11,10 +11,10 @@ interface RateLimitEntry {
 export class RateLimiter {
   private buckets = new Map<string, RateLimitEntry>();
 
-  constructor(private config: RateLimitConfig) {}
+  constructor(private config: RateLimitConfig, private now: () => number = Date.now) {}
 
   check(key: string): { allowed: boolean; retryAfter: number } {
-    const now = Date.now();
+    const now = this.now();
     const entry = this.buckets.get(key);
 
     if (!entry || now >= entry.resetAt) {

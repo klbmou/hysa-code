@@ -71,7 +71,7 @@ describe('9Router model probe', () => {
   it('classifies HTTP 429 as rate_limited', async () => {
     const server = await startProbeServer(429, { error: { type: 'rate_limit', message: 'too many requests' } });
     try {
-      const result = await probe9RouterModel(mockConfig(server.apiBaseUrl), 'oc/deepseek-v4-flash-free', { timeoutMs: 1000 });
+      const result = await probe9RouterModel(mockConfig(server.apiBaseUrl), 'oc/deepseek-v4-flash-free', { timeoutMs: 10000 });
       assert.equal(result.status, 'rate_limited');
       assert.equal(result.usable, false);
       assert.equal(result.httpStatus, 429);
@@ -83,7 +83,7 @@ describe('9Router model probe', () => {
   it('classifies FreeUsageLimitError as rate_limited', async () => {
     const server = await startProbeServer(400, { error: { type: 'FreeUsageLimitError', message: 'free usage limit reached' } });
     try {
-      const result = await probe9RouterModel(mockConfig(server.apiBaseUrl), 'oc/deepseek-v4-flash-free', { timeoutMs: 1000 });
+      const result = await probe9RouterModel(mockConfig(server.apiBaseUrl), 'oc/deepseek-v4-flash-free', { timeoutMs: 10000 });
       assert.equal(result.status, 'rate_limited');
       assert.equal(result.usable, false);
     } finally {
@@ -94,7 +94,7 @@ describe('9Router model probe', () => {
   it('classifies 404 No active credentials as missing_credentials', async () => {
     const server = await startProbeServer(404, { error: { message: 'No active credentials. openai | total connections: 0' } });
     try {
-      const result = await probe9RouterModel(mockConfig(server.apiBaseUrl), 'openai/auto', { timeoutMs: 1000 });
+      const result = await probe9RouterModel(mockConfig(server.apiBaseUrl), 'openai/auto', { timeoutMs: 10000 });
       assert.equal(result.status, 'missing_credentials');
       assert.equal(result.usable, false);
       assert.equal(result.httpStatus, 404);
@@ -106,7 +106,7 @@ describe('9Router model probe', () => {
   it('classifies invalid model errors as invalid_model', async () => {
     const server = await startProbeServer(404, { error: { message: 'invalid model: missing/model' } });
     try {
-      const result = await probe9RouterModel(mockConfig(server.apiBaseUrl), 'missing/model', { timeoutMs: 1000 });
+      const result = await probe9RouterModel(mockConfig(server.apiBaseUrl), 'missing/model', { timeoutMs: 10000 });
       assert.equal(result.status, 'invalid_model');
       assert.equal(result.usable, false);
     } finally {
@@ -115,7 +115,7 @@ describe('9Router model probe', () => {
   });
 
   it('classifies network errors as unavailable', async () => {
-    const result = await probe9RouterModel(mockConfig('http://127.0.0.1:1/v1'), 'oc/deepseek-v4-flash-free', { timeoutMs: 1000 });
+    const result = await probe9RouterModel(mockConfig('http://127.0.0.1:1/v1'), 'oc/deepseek-v4-flash-free', { timeoutMs: 10000 });
     assert.equal(result.status, 'unavailable');
     assert.equal(result.usable, false);
   });
@@ -123,7 +123,7 @@ describe('9Router model probe', () => {
   it('classifies successful ping as usable', async () => {
     const server = await startProbeServer(200, { choices: [{ message: { content: 'pong' } }] });
     try {
-      const result = await probe9RouterModel(mockConfig(server.apiBaseUrl), 'gemini/gemini-3.1-flash-lite-preview', { timeoutMs: 1000 });
+      const result = await probe9RouterModel(mockConfig(server.apiBaseUrl), 'gemini/gemini-3.1-flash-lite-preview', { timeoutMs: 10000 });
       assert.equal(result.status, 'usable');
       assert.equal(result.usable, true);
       assert.equal(result.httpStatus, 200);

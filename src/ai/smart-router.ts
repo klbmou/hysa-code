@@ -89,6 +89,16 @@ function validateProviderConsistency(provider: string, model: string, taskKind?:
   return true;
 }
 
+function prioritizeFrontierCandidates(cands: RouterCandidate[]): RouterCandidate[] {
+  const isFlashLite = (c: RouterCandidate) => c.model.includes('flash-lite');
+  const nonFlashLite = cands.filter(c => !isFlashLite(c));
+  const flashLite = cands.filter(c => isFlashLite(c));
+  if (nonFlashLite.length > 0) {
+    return [...nonFlashLite, ...flashLite];
+  }
+  return cands;
+}
+
 export function createSmartRouter(config: HysaConfig, _signal?: AbortSignal): AIClient {
   const debug = !!config.debug;
   const isWeb = !!process.env.HYSA_WEB_MODE || false;
@@ -153,7 +163,20 @@ export function createSmartRouter(config: HysaConfig, _signal?: AbortSignal): AI
         if (cfgIdx > 0) {
           const [configured] = attempts.splice(cfgIdx, 1);
           attempts.unshift(configured);
+        } else if (cfgIdx === -1) {
+          attempts.unshift({
+            provider: config.currentProvider,
+            model: config.currentModel,
+            label: `${PROVIDER_DEFAULTS[config.currentProvider]?.label || config.currentProvider} / ${config.currentModel}`,
+            priority: 'stronger',
+          });
         }
+      }
+
+      // If official HYSA model is active, do not allow flash-lite fallback ahead of healthy endpoints
+      if (config.hysaModel?.startsWith('hysa-') && attempts.length > 1) {
+        const [first, ...rest] = attempts;
+        attempts.splice(0, attempts.length, first, ...prioritizeFrontierCandidates(rest));
       }
 
       // ── Race Mode: dispatch to 9router AND top non-9router simultaneously ──
@@ -191,7 +214,7 @@ export function createSmartRouter(config: HysaConfig, _signal?: AbortSignal): AI
       for (let i = 0; i < attempts.length; i++) {
         const c = attempts[i];
 
-        if (isProviderOnCooldown(c.provider)) {
+        if (c.provider !== 'ninerouter' && isProviderOnCooldown(c.provider)) {
           if (!skippedProviders.has(c.provider)) {
             skippedProviders.add(c.provider);
             const remaining = Math.ceil(getProviderCooldownRemaining(c.provider) / 1000);
@@ -304,11 +327,19 @@ export function createSmartRouter(config: HysaConfig, _signal?: AbortSignal): AI
           if (cat === 'rate_limit' || cat === 'timeout' || cat === 'quota') {
             markModelCooldown(c.provider, c.model, errMsg, cooldownSec, cat);
           }
-          if (cat === 'rate_limit') {
-            const reason = `${c.provider} rate-limited on ${c.model}; provider backoff active`;
-            markProviderCooldown(c.provider, reason, cooldownSec, cat);
+          if (cat === 'invalid_key') {
+            const reason = `${c.provider} API key is invalid or missing; skipping provider`;
+            markProviderCooldown(c.provider, reason, 300, cat);
             addFallbackEvent(c.provider, '', reason);
-            throw new Error(buildRateLimitBackoffMessage(c.label, cooldownSec));
+            if (!debug) console.log(`  ${c.provider} API key invalid. Skipping provider.`);
+          }
+          if (cat === 'rate_limit') {
+            if (c.provider !== 'ninerouter') {
+              const reason = `${c.provider} rate-limited on ${c.model}; provider backoff active`;
+              markProviderCooldown(c.provider, reason, cooldownSec, cat);
+              addFallbackEvent(c.provider, '', reason);
+            }
+            if (debug) console.log(`${LOG}[req:${reqId}] ${c.label} rate-limited; trying next fallback candidate.`);
           }
           const providerCooldownReason = recordProviderFailure(providerStats, c.provider, cat, providerTargets.get(c.provider) ?? 1);
           if (providerCooldownReason && c.provider !== 'ninerouter') {
@@ -405,7 +436,20 @@ export function createSmartRouter(config: HysaConfig, _signal?: AbortSignal): AI
         if (cfgIdx > 0) {
           const [configured] = candidates.splice(cfgIdx, 1);
           candidates.unshift(configured);
+        } else if (cfgIdx === -1) {
+          candidates.unshift({
+            provider: config.currentProvider,
+            model: config.currentModel,
+            label: `${PROVIDER_DEFAULTS[config.currentProvider]?.label || config.currentProvider} / ${config.currentModel}`,
+            priority: 'stronger',
+          });
         }
+      }
+
+      // If official HYSA model is active, do not allow flash-lite fallback ahead of healthy endpoints
+      if (config.hysaModel?.startsWith('hysa-') && candidates.length > 1) {
+        const [first, ...rest] = candidates;
+        candidates.splice(0, candidates.length, first, ...prioritizeFrontierCandidates(rest));
       }
       if (candidates.length === 0) {
         const localHint = isLocalFallbackEnabled(config)
@@ -722,6 +766,12 @@ export function applyTaskBasedRouting(
   config: HysaConfig,
   _runtimeModels?: RuntimeProviderModels,
 ): RouterCandidate[] {
+  // If user selected an official HYSA frontier model, bypass task/intent hijacking completely
+  const isHysa = !!config?.hysaModel?.startsWith('hysa-') || !!config?.currentModel?.startsWith('hysa-');
+  if (isHysa) {
+    return candidates;
+  }
+
   const isArabic = userText.length > 0 && isArabicText(userText);
   const codeProjectTasks: TaskKind[] = ['code_edit', 'code_review', 'debugging', 'project_scan', 'coding_qa', 'long_reasoning'];
   const isCodeProjectTask = codeProjectTasks.includes(taskKind);
@@ -798,7 +848,7 @@ export function buildAttemptPlan(candidates: RouterCandidate[], taskKind: TaskKi
 }
 
 function getProviderAttemptLimit(provider: string, taskKind: TaskKind): number {
-  if (provider === 'ninerouter') return getEnvInt('HYSA_9ROUTER_MAX_MODEL_ATTEMPTS', 8);
+  if (provider === 'ninerouter') return getEnvInt('HYSA_9ROUTER_MAX_MODEL_ATTEMPTS', 2);
   if (taskKind === 'simple_chat') return provider === 'ollama' ? 2 : 2;
   if (provider === 'openai_router' && (taskKind === 'code_edit' || taskKind === 'debugging' || taskKind === 'code_review')) return 4;
   if (provider === 'openrouter') return 3;

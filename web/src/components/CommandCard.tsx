@@ -51,6 +51,9 @@ function isDangerous(cmd: string): { dangerous: boolean; reason?: string } {
 }
 
 export default function CommandCard({ command, onRun, yolo, autoRun, onComplete }: CommandCardProps) {
+  if (!command || !command.trim() || /^[<>\s\n]+$/.test(command.trim())) {
+    return null;
+  }
   const [result, setResult] = useState<{ ok: boolean; msg: string; output?: string } | null>(null);
   const [running, setRunning] = useState(false);
   const [collapsed, setCollapsed] = useState(true);

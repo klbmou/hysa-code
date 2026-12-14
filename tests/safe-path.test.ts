@@ -1,0 +1,154 @@
+import { describe, it, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, rmSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { resolveInsideRoot, isSafePathError, SafePathError } from '../src/files/safe-path.js';
+import { readFileSafe, shouldIgnore } from '../src/files/reader.js';
+import { isWithinCwd } from '../src/ai/tools.js';
+import { previewEditSafe, writeFileWithBackupSafe } from '../src/files/writer.js';
+
+let root: string;
+let outside: string;
+
+function codeOf(fn: () => unknown): string {
+  try {
+    fn();
+  } catch (err) {
+    if (isSafePathError(err)) return err.code;
+    return `unexpected:${(err as Error).message}`;
+  }
+  return 'NO_ERROR';
+}
+
+before(() => {
+  const base = mkdtempSync(join(tmpdir(), 'hysa-safe-path-'));
+  root = join(base, 'root');
+  outside = join(base, 'outside');
+  mkdirSync(join(root, 'src'), { recursive: true });
+  mkdirSync(join(root, 'newdir'), { recursive: true });
+  mkdirSync(outside, { recursive: true });
+  writeFileSync(join(root, 'src', 'a.ts'), 'export const a = 1;\n', 'utf-8');
+  writeFileSync(join(outside, 'secret.txt'), 'outside-secret\n', 'utf-8');
+});
+
+after(() => {
+  try {
+    rmSync(join(root, '..'), { recursive: true, force: true });
+  } catch {
+    /* best effort */
+  }
+});
+
+describe('resolveInsideRoot', () => {
+  it('accepts simple and nested relative paths', () => {
+    assert.equal(resolveInsideRoot(root, 'src/a.ts'), join(root, 'src', 'a.ts'));
+    assert.equal(resolveInsideRoot(root, 'newdir/other.txt'), join(root, 'newdir', 'other.txt'));
+  });
+
+  it('rejects empty paths and null bytes', () => {
+    assert.equal(codeOf(() => resolveInsideRoot(root, '')), 'EMPTY_PATH');
+    assert.equal(codeOf(() => resolveInsideRoot(root, '   ')), 'EMPTY_PATH');
+    assert.equal(codeOf(() => resolveInsideRoot(root, 'a\0b')), 'NULL_BYTE');
+  });
+
+  it('rejects absolute, UNC and drive-letter paths', () => {
+    assert.equal(codeOf(() => resolveInsideRoot(root, '/etc/passwd')), 'ABSOLUTE_PATH');
+    assert.equal(codeOf(() => resolveInsideRoot(root, 'C:\\Windows\\win.ini')), 'ABSOLUTE_PATH');
+    assert.equal(codeOf(() => resolveInsideRoot(root, '\\\\server\\share\\x')), 'WINDOWS_DEVICE_PATH');
+    assert.equal(codeOf(() => resolveInsideRoot(root, '//server/share/x')), 'WINDOWS_DEVICE_PATH');
+  });
+
+  it('rejects .. traversal (POSIX and Windows separators)', () => {
+    assert.equal(codeOf(() => resolveInsideRoot(root, '..')), 'PATH_TRAVERSAL');
+    assert.equal(codeOf(() => resolveInsideRoot(root, '../outside/secret.txt')), 'PATH_TRAVERSAL');
+    assert.equal(codeOf(() => resolveInsideRoot(root, 'src/../../outside/secret.txt')), 'PATH_TRAVERSAL');
+    assert.equal(codeOf(() => resolveInsideRoot(root, '..\\outside\\secret.txt')), 'PATH_TRAVERSAL');
+  });
+
+  it('rejects Windows alternate data streams', () => {
+    assert.equal(codeOf(() => resolveInsideRoot(root, 'file.txt:hidden')), 'WINDOWS_DEVICE_PATH');
+  });
+
+  it('rejects Windows reserved device names in any segment', () => {
+    for (const p of ['CON', 'nul', 'src/COM1', 'AUX.txt', 'sub/prn.log', 'LPT9']) {
+      assert.equal(codeOf(() => resolveInsideRoot(root, p)), 'WINDOWS_DEVICE_PATH', `expected ${p} to be rejected`);
+    }
+    // Normal names that merely contain a reserved word stay allowed.
+    assert.equal(codeOf(() => resolveInsideRoot(root, 'src/console.ts')), 'NO_ERROR');
+    assert.equal(codeOf(() => resolveInsideRoot(root, 'nullable.ts')), 'NO_ERROR');
+  });
+
+  it('rejects symlink/junction escapes', (t) => {
+    const link = join(root, 'link-out');
+    try {
+      symlinkSync(outside, link, 'junction');
+    } catch {
+      t.skip('cannot create junction on this host');
+      return;
+    }
+    assert.equal(codeOf(() => resolveInsideRoot(root, 'link-out/secret.txt')), 'SYMLINK_ESCAPE');
+    assert.equal(codeOf(() => resolveInsideRoot(root, 'link-out/new-file.txt')), 'SYMLINK_ESCAPE');
+  });
+
+  it('readFileSafe refuses traversal and reads inside paths', () => {
+    assert.equal(readFileSafe(root, 'src/a.ts'), 'export const a = 1;\n');
+    assert.equal(readFileSafe(root, '../outside/secret.txt'), null);
+  });
+
+  it('previewEditSafe / writeFileWithBackupSafe refuse traversal', () => {
+    assert.throws(() => previewEditSafe(root, '../outside/secret.txt', 'x'), SafePathError);
+    assert.throws(() => writeFileWithBackupSafe(root, '../outside/secret.txt', 'x'), SafePathError);
+    assert.equal(existsSync(join(outside, 'secret.txt')), true);
+  });
+
+  it('writeFileWithBackupSafe writes inside the root', () => {
+    const full = writeFileWithBackupSafe(root, 'newdir/safe.txt', 'ok');
+    assert.equal(full, join(root, 'newdir', 'safe.txt'));
+    assert.equal(readFileSafe(root, 'newdir/safe.txt'), 'ok');
+  });
+});
+
+describe('shouldIgnore (directory segments only)', () => {
+  const fakeRoot = join(tmpdir(), 'fake-proj');
+
+  it('ignores dependency/build directories by segment', () => {
+    assert.equal(shouldIgnore(join(fakeRoot, 'node_modules', 'pkg', 'index.js'), fakeRoot), true);
+    assert.equal(shouldIgnore(join(fakeRoot, '.git', 'config'), fakeRoot), true);
+    assert.equal(shouldIgnore(join(fakeRoot, 'dist', 'bundle.js'), fakeRoot), true);
+    assert.equal(shouldIgnore(join(fakeRoot, 'src', 'build', 'out.js'), fakeRoot), true);
+    assert.equal(shouldIgnore(join(fakeRoot, '.next', 'cache', 'x'), fakeRoot), true);
+  });
+
+  it('does not ignore files merely containing a protected name', () => {
+    assert.equal(shouldIgnore(join(fakeRoot, 'src', 'rebuild.ts'), fakeRoot), false);
+    assert.equal(shouldIgnore(join(fakeRoot, 'src', 'distribution.ts'), fakeRoot), false);
+    assert.equal(shouldIgnore(join(fakeRoot, 'docs', 'build-notes.md'), fakeRoot), false);
+    assert.equal(shouldIgnore(join(fakeRoot, 'src', 'constructor.ts'), fakeRoot), false);
+  });
+
+  it('ignores only real .env files and lockfiles/logs', () => {
+    assert.equal(shouldIgnore(join(fakeRoot, '.env'), fakeRoot), true);
+    assert.equal(shouldIgnore(join(fakeRoot, '.env.local'), fakeRoot), true);
+    assert.equal(shouldIgnore(join(fakeRoot, 'src', '.env.production'), fakeRoot), true);
+    assert.equal(shouldIgnore(join(fakeRoot, '.envrc'), fakeRoot), false);
+    assert.equal(shouldIgnore(join(fakeRoot, 'package-lock.json'), fakeRoot), true);
+    assert.equal(shouldIgnore(join(fakeRoot, 'src', 'debug.log'), fakeRoot), true);
+  });
+});
+
+describe('isWithinCwd (cross-platform)', () => {
+  it('rejects Windows drive paths and backslash traversal on every platform', () => {
+    const cwd = process.cwd();
+    assert.equal(isWithinCwd('C:\\Windows\\System32\\drivers\\etc\\hosts', cwd), false);
+    assert.equal(isWithinCwd('\\\\server\\share\\x', cwd), false);
+    assert.equal(isWithinCwd('.\\..\\outside.txt', cwd), false);
+    assert.equal(isWithinCwd('src/../../outside.txt', cwd), false);
+  });
+
+  it('still accepts real in-workspace paths', () => {
+    const cwd = process.cwd();
+    assert.equal(isWithinCwd('src/index.ts', cwd), true);
+    assert.equal(isWithinCwd(join(cwd, 'src', 'index.ts'), cwd), true);
+  });
+});

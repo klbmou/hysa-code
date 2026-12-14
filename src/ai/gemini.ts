@@ -16,10 +16,12 @@ function contentToGeminiParts(content: string | any[]): any[] {
       parts.push({ text: part.text });
     } else if (part.type === 'image_url') {
       const dataUrl = part.image_url?.url || '';
-      const match = dataUrl.match(/^data:(image\/\w+);base64,(.+)$/);
+      const match = dataUrl.match(/^data:([^;,]+);base64,(.+)$/);
       if (match) {
         parts.push({ inlineData: { mimeType: match[1], data: match[2] } });
       }
+    } else if (part.inlineData) {
+      parts.push({ inlineData: part.inlineData });
     }
   }
   return parts.length > 0 ? parts : [{ text: String(content) }];

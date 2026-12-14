@@ -1,5 +1,7 @@
 import React, { useState, useCallback, useRef, useEffect } from 'react';
 import type { Attachment } from './Composer.js';
+import type { ActivityStepInfo } from '../App';
+import ActivityLog from './ActivityLog.js';
 import markdownit from 'markdown-it';
 import Prism from 'prismjs';
 import 'prismjs/components/prism-javascript';
@@ -56,13 +58,79 @@ interface MessageBubbleProps {
   onCopy?: (text: string) => void;
   sourceFiles?: string;
   streaming?: boolean;
+  pipelineStage?: string | null;
   className?: string;
   sources?: Source[];
+  activitySteps?: ActivityStepInfo[];
 }
+
+const PIPELINE_STAGE_TEXT: Record<string, string> = {
+  extracting: 'Extracting search query...',
+  searching: 'Searching the web...',
+  synthesizing: 'Synthesizing sources...',
+  planning: 'Planning...',
+  refining: 'Refining & Verifying...',
+  complete: '',
+};
 
 function hasRtlChars(text: string): boolean {
   const rtlRange = /[\u0590-\u05FF\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/;
   return rtlRange.test(text);
+}
+
+// ── Ghost-message eradication (shared) ──────────────────────────────
+// Detects messages whose content is ONLY brackets / whitespace / invisible
+// chars / HTML-entity brackets ("<", ">", "<>", "< >", "&lt;&gt;", unicode
+// angle brackets). Used at EVERY boundary: localStorage load, session switch,
+// render (MessageBubble) and SSE streaming, so a ghost artifact never renders.
+
+export { isGhostContent, scrubBracketArtifacts } from '../lib/ghost-content.js';
+import { isGhostContent, scrubBracketArtifacts } from '../lib/ghost-content.js';
+
+// Removes ghost fragments from WITHIN a paragraph — the reason whole-message
+// filters were ineffective: markdown-it folds "<\n>" (or a lone "<" line next to
+// a ">" line) into a single inline paragraph embedded in an otherwise real reply.
+function scrubGhostParagraph(raw: string): string {
+  if (!raw) return '';
+  if (isGhostContent(raw)) return '';
+  const cleaned = raw
+    .replace(/<\s*[\r\n\s]*>\s*/g, '') // "<\n>" artifacts inside the paragraph
+    .split('\n')
+    .map(line => (isGhostContent(line) ? '' : line))
+    .join('\n')
+    .replace(/\n{3,}/g, '\n')
+    .trim();
+  return isGhostContent(cleaned) ? '' : cleaned;
+}
+
+// Same idea at the markdown-inline TOKEN level: drops pure-bracket text nodes
+// ("<", ">", "<>") and the soft-break that follows them, so a "<\n>" fragment
+// can never become visible markup inside a paragraph.
+type MdToken = ReturnType<typeof md.parse>[number];
+
+function scrubInlineChildren(children: MdToken[] | null): MdToken[] {
+  const out: MdToken[] = [];
+  if (!Array.isArray(children)) return out;
+  let insideGhostRun = false;
+  for (const c of children) {
+    if (c.type === 'text' && isGhostContent(c.content)) {
+      insideGhostRun = true;
+      continue;
+    }
+    if (insideGhostRun && (c.type === 'softbreak' || c.type === 'hardbreak')) {
+      continue;
+    }
+    insideGhostRun = false;
+    out.push(c);
+  }
+  return out;
+}
+
+function renderInlineSafe(inline: MdToken | null): string {
+  if (!inline) return '';
+  const children = scrubInlineChildren(inline.children);
+  if (children.length === 0) return '';
+  return md.renderer.renderInline(children, md.options, {});
 }
 
 function formatBytes(bytes: number): string {
@@ -87,7 +155,21 @@ const EXT_LABEL: Record<string, string> = {
 
 function renderMarkdown(text: string): React.ReactNode[] {
   const safeText = (text || '').trim();
-  if (!safeText || safeText === '< >' || safeText === '<>' || safeText === '&lt; &gt;' || safeText === '&lt;&gt;' || safeText.includes('&lt;&gt;') || safeText.includes('< >')) return [];
+  if (
+    !safeText ||
+    /^[<>\s\u200B-\u200D\uFEFF]+$/.test(safeText) ||
+    /^\s*<\s*>\s*$/.test(safeText) ||
+    /^\s*<\s*$/.test(safeText) ||
+    /^\s*>\s*$/.test(safeText) ||
+    safeText === '&lt;' ||
+    safeText === '&gt;' ||
+    safeText === '&lt;&gt;' ||
+    safeText === '&lt; &gt;' ||
+    safeText.includes('&lt;&gt;') ||
+    safeText.includes('< >')
+  ) {
+    return [];
+  }
   let tokens: ReturnType<typeof md.parse> = [];
   try {
     tokens = md.parse(safeText, {});
@@ -119,9 +201,10 @@ function renderMarkdown(text: string): React.ReactNode[] {
     if (t.type === 'heading_open') {
       const level = parseInt(t.tag.slice(1), 10);
       const Tag = `h${level}` as keyof JSX.IntrinsicElements;
-      const inline = tokens[i + 1];
-      const html = inline ? md.renderer.renderInline([inline], md.options, {}) : '';
-      parts.push(<Tag key={`h-${parts.length}`} dir="auto" dangerouslySetInnerHTML={{ __html: html }} />);
+      const html = renderInlineSafe(tokens[i + 1]);
+      if (html) {
+        parts.push(<Tag key={`h-${parts.length}`} dir="auto" dangerouslySetInnerHTML={{ __html: html }} />);
+      }
       i += 3;
       continue;
     }
@@ -129,7 +212,12 @@ function renderMarkdown(text: string): React.ReactNode[] {
     // Paragraph
     if (t.type === 'paragraph_open') {
       const inline = tokens[i + 1];
-      const html = inline ? md.renderer.renderInline([inline], md.options, {}) : '';
+      const cleaned = inline ? scrubGhostParagraph(inline.content || '') : '';
+      if (!cleaned) {
+        i += 3;
+        continue;
+      }
+      const html = renderInlineSafe(inline);
       if (html.trim()) {
         parts.push(<p key={`p-${parts.length}`} className="msg-paragraph" dir="auto" dangerouslySetInnerHTML={{ __html: html }} />);
       }
@@ -194,9 +282,11 @@ function renderMarkdown(text: string): React.ReactNode[] {
 
     // Lone inline (no wrapping paragraph)
     if (t.type === 'inline') {
-      const html = md.renderer.renderInline([t], md.options, {});
-      if (html.trim()) {
-        parts.push(<p key={`p-${parts.length}`} className="msg-paragraph" dir="auto" dangerouslySetInnerHTML={{ __html: html }} />);
+      if (scrubGhostParagraph(t.content || '')) {
+        const html = renderInlineSafe(t);
+        if (html.trim()) {
+          parts.push(<p key={`p-${parts.length}`} className="msg-paragraph" dir="auto" dangerouslySetInnerHTML={{ __html: html }} />);
+        }
       }
       i++;
       continue;
@@ -359,17 +449,48 @@ function AttachmentCard({ attachment }: { attachment: Attachment }) {
   );
 }
 
-export default function MessageBubble({ kind, content, attachments, onCopy, sourceFiles, streaming, className, sources }: MessageBubbleProps) {
-  // HARD KILL-SWITCH FOR GHOST ARTIFACT
-  const safeText = typeof content === 'string' ? content.trim() : '';
-  if (
-    safeText === '< >' ||
-    safeText === '<>' ||
-    safeText === '&lt; &gt;' ||
-    safeText === '&lt;&gt;' ||
-    safeText.includes('&lt;&gt;') ||
-    safeText.includes('< >')
-  ) {
+export default function MessageBubble({ kind, content, attachments, onCopy, sourceFiles, streaming, pipelineStage, className, sources, activitySteps }: MessageBubbleProps) {
+  const contentStr = typeof content === 'string' ? content.trim() : '';
+
+  // While waiting for stream tokens, display the thinking typing indicator
+  if (streaming && !contentStr) {
+    if (kind === 'assistant') {
+      return (
+        <div className={`msg-row assistant${className ? ` ${className}` : ''}`} style={{ display: "flex", justifyContent: "flex-start", width: "100%", marginBottom: "24px" }}>
+          <div className="assistant-inner">
+            {activitySteps && activitySteps.length > 0 && (
+              <ActivityLog steps={activitySteps} streaming />
+            )}
+            <div className="assistant-block">
+              {sourceFiles && (
+                <div className="msg-attach-source">Using {sourceFiles}</div>
+              )}
+              <div className="assistant-bubble streaming" style={{ display: "inline-block", maxWidth: "75%", background: "#1e1f20", backdropFilter: "blur(16px)", border: "1px solid #2d2f31", color: "#e3e3e3", padding: "12px 20px", borderRadius: "20px 20px 20px 4px" }}>
+                <div className="assistant-content">
+                  {pipelineStage && PIPELINE_STAGE_TEXT[pipelineStage] ? (
+                    <span className="msg-pipeline-stage">{PIPELINE_STAGE_TEXT[pipelineStage]}</span>
+                  ) : (
+                    <span className="msg-typing" role="status" aria-label="Thinking">
+                      <span className="msg-typing-dot" />
+                      <span className="msg-typing-dot" />
+                      <span className="msg-typing-dot" />
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      );
+    }
+    return null;
+  }
+
+  // HARD KILL-SWITCH FOR GHOST ARTIFACT — single source of truth shared with the
+  // state layer (App.tsx): covers bare "<" / ">", "<>" / "< >", HTML entities, and
+  // Unicode angle brackets. Returning null means NO wrapper div (.msg-row,
+  // .assistant-block, .assistant-bubble) is ever created for a ghost message.
+  if (isGhostContent(contentStr)) {
     return null; // DESTROY THE COMPONENT ENTIRELY
   }
 
@@ -379,16 +500,18 @@ export default function MessageBubble({ kind, content, attachments, onCopy, sour
   const [showSources, setShowSources] = useState(false);
   const hasStructuredSources = sources && sources.length > 0;
 
-  if (kind === 'assistant') {
+if (kind === 'assistant') {
     return (
       <div className={`msg-row assistant${className ? ` ${className}` : ''}`} style={{ display: "flex", justifyContent: "flex-start", width: "100%", marginBottom: "24px" }}>
         <div className="assistant-inner">
-          
+          {activitySteps && activitySteps.length > 0 && (
+            <ActivityLog steps={activitySteps} streaming={streaming} />
+          )}
           <div className="assistant-block">
             {sourceFiles && (
               <div className="msg-attach-source">Using {sourceFiles}</div>
             )}
-            <div className={`assistant-bubble ${rtl ? "arabic" : ""} ${streaming ? "streaming" : ""}`} style={{ display: "inline-block", maxWidth: "75%", background: "rgba(30, 41, 59, 0.85)", backdropFilter: "blur(16px)", border: "1px solid rgba(255, 255, 255, 0.1)", color: "#e2e8f0", padding: "12px 20px", borderRadius: "20px 20px 20px 4px" }}>
+            <div className={`assistant-bubble ${rtl ? "arabic" : ""} ${streaming ? "streaming" : ""}`} style={{ display: "inline-block", maxWidth: "75%", background: "#1e1f20", backdropFilter: "blur(16px)", border: "1px solid #2d2f31", color: "#e3e3e3", padding: "12px 20px", borderRadius: "20px 20px 20px 4px" }}>
               <div className="assistant-content" dir={rtl ? 'rtl' : 'auto'}>
                 {streaming && !safeContent ? (
                   <span className="msg-typing" role="status" aria-label="Thinking">
@@ -440,7 +563,7 @@ export default function MessageBubble({ kind, content, attachments, onCopy, sour
         <div
           className={`user-bubble${rtl ? ' rtl' : ''}`}
           dir={rtl ? 'rtl' : 'auto'}
-          style={{ display: 'block', width: 'fit-content', maxWidth: '80%', backgroundColor: '#4f46e5', color: 'white', padding: '12px 16px', borderRadius: '20px 20px 4px 20px', wordBreak: 'break-word', whiteSpace: 'pre-wrap' }}
+          style={{ display: 'block', width: 'fit-content', maxWidth: '80%', backgroundColor: '#282a2c', border: '1px solid #37393b', color: '#e3e3e3', padding: '12px 16px', borderRadius: '20px 20px 4px 20px', wordBreak: 'break-word', whiteSpace: 'pre-wrap' }}
         >
           {safeContent}
         </div>

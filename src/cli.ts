@@ -43,6 +43,11 @@ import type { BrowserSessionInfo } from './tools/browser.js';
 import { shouldSearchEntity } from './tools/entity-detector.js';
 import { classifyCommand, withTimeout, formatCommandOutput } from './utils/commands.js';
 import { translateCommand, shellInfo } from './utils/shell.js';
+import { planToolActionsForTask, executeApprovedToolPlan, formatPlanForDisplay } from './agent/tool-planner.js';
+import type { AgentToolPlan } from './agent/tool-planner.js';
+import { observe, decide, createNextPlan, hasDuplicateActions, executeMultiStepPlan } from './agent/multi-step-agent.js';
+import type { AgentObservation } from './agent/multi-step-agent.js';
+import type { ExecutedActionSummary } from './agent/execution-loop.js';
 import type { AgentMode } from './agent/types.js';
 import { ALL_MODES, MODE_LABELS, MODE_DESCRIPTIONS } from './agent/modes.js';
 import { createTask, updateTask, loadTasks, getActiveTask } from './agent/tasks.js';
@@ -55,6 +60,8 @@ import { writeMemoryFromText, writeAutoFixMemory, classifyMemoryText, containsMe
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+import { WorkspaceIndexer } from './workspace/indexer.js';
 
 function getPackageVersion(): string {
   try {
@@ -205,7 +212,7 @@ async function setupFirstRun(): Promise<HysaConfig> {
       baseUrl = baseUrl.replace(/\/+$/, '');
 
       let model = process.env.NINEROUTER_MODEL || process.env.HYSA_9ROUTER_CHAT_MODEL || PROVIDER_DEFAULTS.ninerouter.model;
-      model = await input({ message: 'Model name\n  Default: oc/deepseek-v4-flash-free (safe)\n  Or try: auto (auto-routes, needs credentials):', default: model });
+      model = await input({ message: 'Model name\n  Default: auto (safe)\n  Or try: auto (auto-routes, needs credentials):', default: model });
 
       const askKey = await confirm({ message: 'Does your 9Router require an API key?', default: !!process.env.NINEROUTER_API_KEY });
       let key = '';
@@ -567,6 +574,7 @@ function runCommandSync(command: string): { stdout: string; stderr: string } {
       maxBuffer: 10 * 1024 * 1024,
       cwd: resolve('.'),
       shell,
+      timeout: 30000,
     });
     return { stdout, stderr: '' };
   } catch (error: unknown) {
@@ -839,8 +847,39 @@ async function handleToolCall(
       }, `tool explain_function`, 15000);
     }
 
-    default:
-      return `Unknown tool type: ${type}`;
+    default: {
+      return await runWithTimeout(async () => {
+        const { runTool, getTool } = await import('./tools/registry.js');
+        const { classifyToolRisk } = await import('./tools/approval.js');
+        const tool = getTool(type);
+        if (!tool) return `Unknown tool type: ${type}`;
+
+        const risk = classifyToolRisk(tool);
+        let approved = yolo;
+
+        if (!approved && risk !== 'safe') {
+          console.log(`\n  TOOL PROPOSED: ${type}`);
+          console.log(pc.dim(`  Params: ${JSON.stringify(params)}`));
+          approved = await confirm({ message: `Allow tool execution (${risk})?`, default: true });
+          if (!approved) return `Tool execution rejected by user: ${type}`;
+        }
+
+        const spinner = new Spinner();
+        spinner.start(`RUN ${type}`);
+        try {
+          const result = await runTool(type, params, { cwd: projectRoot, source: 'cli', approved: true });
+          if (result.ok) {
+            spinner.succeed(`OK   ${type} completed`);
+          } else {
+            spinner.fail(`ERR  ${type} failed`);
+          }
+          return result.summary + (result.output ? `\nOutput: ${JSON.stringify(result.output)}` : '');
+        } catch (e) {
+          spinner.fail(`ERR  ${type} crashed`);
+          return `Tool ${type} crashed: ${e instanceof Error ? e.message : String(e)}`;
+        }
+      }, `tool ${type}`, 45000);
+    }
   }
 }
 
@@ -4415,7 +4454,27 @@ export async function start(): Promise<void> {
         console.log();
       });
 
-    
+    program
+      .command('audit')
+      .description('Run a comprehensive workspace health audit')
+      .action(async () => {
+        console.log(pc.cyan('\nStarting Workspace Audit...\n'));
+        const indexer = new WorkspaceIndexer(process.cwd());
+        const stats = await indexer.scanWorkspace();
+        
+        console.log(pc.bold(pc.green('✓ Workspace Health Report:')));
+        console.log(`📂 Total Files: ${stats.totalFiles}`);
+        console.log(`📁 Total Directories: ${stats.totalDirs}`);
+        console.log(`📝 Code Files Analyzed: ${stats.codeFiles}`);
+        console.log(`🚨 TODO/FIXME Items Found: ${stats.todoCount}`);
+        
+        if (stats.dependencies) {
+          console.log(`📦 Dependencies: ${Object.keys(stats.dependencies).length} packages tracked`);
+        }
+        console.log(pc.dim(`\nAudit completed across ${stats.totalDirs} directories.`));
+        process.exit(0);
+      });
+
     program
       .command('desktop')
       .alias('e')
@@ -4464,6 +4523,90 @@ export async function start(): Promise<void> {
         }
       });
 
+
+    const agentCmd = program.command('agent').description('Deterministic multi-step agent (plan, approve, execute)');
+    agentCmd
+      .command('run')
+      .description('Plan, prompt-for-approval, and execute a multi-step tool task')
+      .argument('<text...>', 'Task or goal to deliver')
+      .option('--cwd <path>', 'Working directory', '.')
+      .option('--approve-all', 'Approve every non-blocked action without prompting')
+      .option('--max-iterations <n>', 'Maximum plan/execute iterations', '3')
+      .option('--json', 'Emit deterministic JSON result with no prompts')
+      .action(async (text: string[], opts: { cwd?: string; approveAll?: boolean; maxIterations?: string; json?: boolean }) => {
+        const cwd = resolve(process.cwd(), opts.cwd || '.');
+        const userText = text.join(' ');
+        const maxIterations = parseInt(opts.maxIterations || '3', 10);
+        const jsonMode = !!opts.json;
+
+        if (jsonMode) {
+          const result = await executeMultiStepPlan({ userText, cwd, source: 'cli', maxIterations });
+          console.log(JSON.stringify(result, null, 2));
+          return;
+        }
+
+        let plan: AgentToolPlan | null = planToolActionsForTask({ userText, cwd });
+        let iteration = 0;
+        let reason = 'completed';
+        const allExecuted: ExecutedActionSummary[] = [];
+        const allObs: AgentObservation[] = [];
+
+        while (iteration < maxIterations) {
+          if (!plan) { reason = 'no_new_actions'; break; }
+          if (plan.blocked) {
+            console.log(pc.red('\n  Plan blocked by safety policy:'));
+            for (const a of plan.actions.filter(x => x.status === 'blocked')) console.log(pc.red(`  - ${a.toolName}: ${a.reason}`));
+            reason = 'blocked';
+            break;
+          }
+          if (plan.actions.length === 0) { reason = 'no_new_actions'; break; }
+          if (iteration > 0 && hasDuplicateActions(plan, allExecuted)) { reason = 'repeated_action'; break; }
+
+          console.log(formatPlanForDisplay(plan));
+
+          const approvedIds: string[] = [];
+          for (const action of plan.actions) {
+            if (action.status === 'blocked') continue;
+            if (action.status === 'requires_approval' && !opts.approveAll) {
+              const approved = await confirm({
+                message: `Approve ${action.toolName} — ${action.reason}?`,
+                default: action.riskLevel !== 'review',
+              });
+              if (!approved) continue;
+            }
+            approvedIds.push(action.id);
+          }
+
+          const executed = await executeApprovedToolPlan(plan, { cwd, approved: false, source: 'cli', approvedActionIds: approvedIds });
+          allExecuted.push(...executed);
+          const obs = executed.map(observe);
+          allObs.push(...obs);
+
+          if (executed.length > 0) {
+            console.log(pc.dim('\n  Execution results:'));
+            for (const a of executed) {
+              const mark = a.ok ? pc.green('OK') : pc.red('ERR');
+              console.log(`  ${mark} ${a.toolName}: ${a.summary}`);
+              if (!a.ok && a.error) console.log(pc.dim(`    ${a.error}`));
+            }
+          }
+
+          const decision = decide(obs, executed, iteration + 1, maxIterations, allExecuted.length, 20);
+          if (decision === 'COMPLETE') { reason = 'completed'; break; }
+          if (decision === 'BLOCKED') { reason = 'blocked'; break; }
+          if (decision === 'STOP') {
+            reason = allObs.length > 0 && obs.some(o => o.type === 'approval_required' || o.type === 'dry_run') ? 'approval_required' : 'max_iterations';
+            break;
+          }
+          if (iteration + 1 >= maxIterations) { reason = 'max_iterations'; break; }
+          plan = createNextPlan(userText, plan.taskKind, [], allExecuted, allObs);
+          if (!plan) { reason = 'no_new_actions'; break; }
+          iteration++;
+        }
+
+        console.log(pc.cyan(`\n  [Multi-step agent] ${allExecuted.length} action(s) executed, stop reason: ${reason}`));
+        if (reason === 'approval_required') console.log(pc.yellow('  Some actions require approval — re-run with --approve-all to auto-approve.'));
+      });
 
     program
     .command('web')
@@ -4516,3 +4659,4 @@ export async function start(): Promise<void> {
 }
 
 process.on('SIGINT', () => process.exit(0));
+

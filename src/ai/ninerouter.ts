@@ -1,8 +1,14 @@
 import type { HysaConfig } from '../config/keys.js';
+import {
+  ROUTER_AUTO_MODEL,
+  STABLE_NINEROUTER_FALLBACK_MODEL,
+  isDeprecatedRouterModel,
+  normalizeRouterModelPreference,
+} from '../config/keys.js';
 import { hasVisionCapability } from './provider-capabilities.js';
 
 export const DEFAULT_NINEROUTER_ROOT_URL = 'http://localhost:20128';
-export const DEFAULT_NINEROUTER_CHAT_MODEL = 'oc/deepseek-v4-flash-free';
+export const DEFAULT_NINEROUTER_CHAT_MODEL = ROUTER_AUTO_MODEL;
 
 export type NinerouterProbeStatus =
   | 'usable'
@@ -65,14 +71,21 @@ export function toNinerouterApiBaseUrl(rootOrApiUrl?: string): string {
 
 export function getPreferredNinerouterChatModel(config: HysaConfig): string {
   const envModel = process.env.HYSA_9ROUTER_CHAT_MODEL || process.env.NINEROUTER_MODEL;
-  const model = normalizeNinerouterModelId(envModel || config.ninerouterModel || DEFAULT_NINEROUTER_CHAT_MODEL);
+  const model = normalizeRouterModelPreference(
+    normalizeNinerouterModelId(envModel || config.ninerouterModel || DEFAULT_NINEROUTER_CHAT_MODEL),
+    DEFAULT_NINEROUTER_CHAT_MODEL,
+  );
   return model || DEFAULT_NINEROUTER_CHAT_MODEL;
 }
 
 export function getPreferredNinerouterVisionModel(config: HysaConfig): string | undefined {
   const envModel = process.env.HYSA_9ROUTER_VISION_MODEL || config.ninerouterVisionModel;
   if (!envModel) return undefined;
-  return normalizeNinerouterModelId(envModel.trim());
+  const normalized = normalizeRouterModelPreference(
+    normalizeNinerouterModelId(envModel),
+    STABLE_NINEROUTER_FALLBACK_MODEL,
+  );
+  return isAutoModel(normalized) ? undefined : normalized;
 }
 
 function isLikelyLocalUrl(url: string): boolean {
@@ -254,7 +267,7 @@ export function clearNinerouterDiscoveryCache(): void {
 
 export function orderNinerouterChatModels(models: string[], preferred?: string): string[] {
   const discovered = dedupe(models.map(normalizeNinerouterModelId).filter(isUsableNinerouterChatModel));
-  const preferredModel = normalizeNinerouterModelId(preferred || '');
+  const preferredModel = normalizeRouterModelPreference(normalizeNinerouterModelId(preferred || ''), '');
   const ordered: string[] = [];
 
   function add(model: string | undefined): void {
@@ -262,8 +275,9 @@ export function orderNinerouterChatModels(models: string[], preferred?: string):
     if (!ordered.includes(model)) ordered.push(model);
   }
 
-  add(preferredModel);
   add(DEFAULT_NINEROUTER_CHAT_MODEL);
+  add(STABLE_NINEROUTER_FALLBACK_MODEL);
+  add(preferredModel);
 
   for (const model of discovered.filter(isGeminiFlashLiteModel)) add(model);
   for (const model of discovered.filter(isNvidiaOrFreeModel)) add(model);
@@ -275,12 +289,12 @@ export function orderNinerouterChatModels(models: string[], preferred?: string):
 export function isUsableNinerouterChatModel(model: string): boolean {
   const normalized = normalizeNinerouterModelId(model);
   if (!normalized) return false;
-  if (isAutoModel(normalized)) return false;
+  if (isDeprecatedRouterModel(normalized)) return false;
   return true;
 }
 
 export function getNinerouterPromotableVisionChatModels(models: string[]): string[] {
-  return orderNinerouterChatModels(models)
+  return dedupe(models.map(normalizeNinerouterModelId).filter(isUsableNinerouterChatModel))
     .filter(model => /^gemini\//i.test(model))
     .filter(model => hasVisionCapability('ninerouter', model));
 }

@@ -1,4 +1,5 @@
 import type { ProviderType, HysaConfig } from '../config/keys.js';
+import { STABLE_NINEROUTER_FALLBACK_MODEL, isDeprecatedRouterModel } from '../config/keys.js';
 import type { TaskKind } from './task-classifier.js';
 import {
   getProviderPreferenceForTask,
@@ -17,29 +18,13 @@ export interface ModelCapability {
 }
 
 const MODEL_REGISTRY: ModelCapability[] = [
-  // ── openai_router models ──
-  { provider: 'openai_router', model: 'qw/qwen3-coder-flash', label: 'OpenAI Router / qw/qwen3-coder-flash', capabilities: ['simple_chat', 'general_qa', 'coding_qa', 'code_edit', 'project_scan', 'unknown'], priority: 'fast' },
-  { provider: 'openai_router', model: 'oc/deepseek-v4-flash-free', label: 'OpenAI Router / oc/deepseek-v4-flash-free', capabilities: ['general_qa', 'coding_qa', 'long_reasoning', 'web_research', 'unknown'], priority: 'balanced' },
-  { provider: 'openai_router', model: 'qw/qwen3-coder-plus', label: 'OpenAI Router / qw/qwen3-coder-plus', capabilities: ['code_edit', 'project_scan', 'long_reasoning', 'coding_qa'], priority: 'stronger' },
-  { provider: 'openai_router', model: 'oc/nemotron-3-super-free', label: 'OpenAI Router / oc/nemotron-3-super-free', capabilities: ['general_qa', 'coding_qa', 'unknown'], priority: 'fallback' },
-  { provider: 'openai_router', model: 'deepseek/deepseek-chat', label: 'OpenAI Router / deepseek/deepseek-chat', capabilities: ['coding_qa', 'long_reasoning', 'general_qa'], priority: 'balanced' },
-  { provider: 'openai_router', model: 'openai/gpt-4o-mini', label: 'OpenAI Router / openai/gpt-4o-mini', capabilities: ['general_qa', 'simple_chat', 'unknown'], priority: 'fast' },
-  { provider: 'openai_router', model: 'cc/claude-sonnet-4-6', label: 'OpenAI Router / cc/claude-sonnet-4-6', capabilities: ['long_reasoning', 'code_edit', 'coding_qa'], priority: 'stronger' },
-  // openai/gpt-4o-mini vision depends on router backend — not reliable
-  { provider: 'openai_router', model: 'openai/gpt-4o-mini', label: 'OpenAI Router / openai/gpt-4o-mini', capabilities: ['general_qa', 'simple_chat', 'unknown'], priority: 'fast' },
-
-  // ── ninerouter models ──
-  { provider: 'ninerouter', model: 'oc/deepseek-v4-flash-free', label: '9Router / oc/deepseek-v4-flash-free', capabilities: ['simple_chat', 'general_qa', 'coding_qa', 'code_edit', 'project_scan', 'long_reasoning', 'web_research', 'unknown'], priority: 'balanced' },
-  { provider: 'ninerouter', model: 'gemini/gemini-2.5-flash', label: '9Router / gemini/gemini-2.5-flash', capabilities: ['general_qa', 'coding_qa', 'long_reasoning', 'image_vision', 'simple_chat', 'unknown'], priority: 'balanced' },
+  // ── ninerouter models (Fastest & most reliable local/gateway router) ──
+  { provider: 'ninerouter', model: 'auto', label: '9Router / auto', capabilities: ['simple_chat', 'general_qa', 'coding_qa', 'code_edit', 'project_scan', 'long_reasoning', 'web_research', 'unknown'], priority: 'fast' },
+  { provider: 'ninerouter', model: STABLE_NINEROUTER_FALLBACK_MODEL, label: `9Router / ${STABLE_NINEROUTER_FALLBACK_MODEL}`, capabilities: ['simple_chat', 'general_qa', 'coding_qa', 'code_edit', 'project_scan', 'long_reasoning', 'web_research', 'image_vision', 'unknown'], priority: 'fast' },
+  { provider: 'ninerouter', model: 'gemini/gemini-2.5-flash', label: '9Router / gemini/gemini-2.5-flash', capabilities: ['general_qa', 'coding_qa', 'long_reasoning', 'image_vision', 'simple_chat', 'unknown'], priority: 'fast' },
   { provider: 'ninerouter', model: 'gemini/gemini-1.5-flash', label: '9Router / gemini/gemini-1.5-flash', capabilities: ['general_qa', 'simple_chat', 'image_vision', 'unknown'], priority: 'fast' },
   { provider: 'ninerouter', model: 'openai/gpt-4o', label: '9Router / openai/gpt-4o', capabilities: ['general_qa', 'coding_qa', 'long_reasoning', 'image_vision', 'unknown'], priority: 'stronger' },
   { provider: 'ninerouter', model: 'openai/gpt-4o-mini', label: '9Router / openai/gpt-4o-mini', capabilities: ['general_qa', 'simple_chat', 'image_vision', 'unknown'], priority: 'fast' },
-  { provider: 'ninerouter', model: 'auto', label: '9Router / auto', capabilities: ['simple_chat', 'general_qa', 'coding_qa', 'code_edit', 'project_scan', 'long_reasoning', 'web_research', 'unknown', 'image_vision'], priority: 'fallback' },
-
-  // ── openrouter models ──
-  { provider: 'openrouter', model: 'qwen/qwen3-coder:free', label: 'OpenRouter / qwen/qwen3-coder:free', capabilities: ['simple_chat', 'general_qa', 'coding_qa'], priority: 'fast' },
-  { provider: 'openrouter', model: 'openai/gpt-oss-120b:free', label: 'OpenRouter / openai/gpt-oss-120b:free', capabilities: ['general_qa', 'simple_chat'], priority: 'fast' },
-  { provider: 'openrouter', model: 'deepseek/deepseek-chat:free', label: 'OpenRouter / deepseek/deepseek-chat:free', capabilities: ['coding_qa', 'long_reasoning'], priority: 'balanced' },
   { provider: 'openrouter', model: 'google/gemini-2.5-flash:free', label: 'OpenRouter / google/gemini-2.5-flash:free', capabilities: ['general_qa', 'coding_qa', 'long_reasoning', 'image_vision'], priority: 'balanced' },
   { provider: 'openrouter', model: 'deepseek/deepseek-chat', label: 'OpenRouter / deepseek/deepseek-chat', capabilities: ['coding_qa', 'long_reasoning', 'general_qa'], priority: 'balanced' },
   { provider: 'openrouter', model: 'google/gemini-2.5-flash', label: 'OpenRouter / google/gemini-2.5-flash', capabilities: ['general_qa', 'coding_qa', 'long_reasoning', 'image_vision'], priority: 'balanced' },
@@ -248,7 +233,7 @@ function getRuntimeRegistry(config: HysaConfig, runtimeModels?: RuntimeProviderM
     });
   }
 
-  if (config.currentProvider === 'ninerouter' && config.currentModel && !registry.some(m => m.provider === 'ninerouter' && m.model === config.currentModel)) {
+  if (config.currentProvider === 'ninerouter' && config.currentModel && !isDeprecatedRouterModel(config.currentModel) && !registry.some(m => m.provider === 'ninerouter' && m.model === config.currentModel)) {
     registry.push({
       provider: 'ninerouter',
       model: config.currentModel,
@@ -258,7 +243,7 @@ function getRuntimeRegistry(config: HysaConfig, runtimeModels?: RuntimeProviderM
     });
   }
 
-  if (config.currentProvider === 'openai_router' && config.currentModel && !registry.some(m => m.provider === 'openai_router' && m.model === config.currentModel)) {
+  if (config.currentProvider === 'openai_router' && config.currentModel && !isDeprecatedRouterModel(config.currentModel) && !registry.some(m => m.provider === 'openai_router' && m.model === config.currentModel)) {
     registry.push({
       provider: 'openai_router',
       model: config.currentModel,

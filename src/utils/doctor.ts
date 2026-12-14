@@ -170,7 +170,7 @@ async function checkOpenRouterAPI(apiKey?: string, debug = false): Promise<Docto
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       'Authorization': `Bearer ${cleaned.key}`,
-      'HTTP-Referer': 'https://github.com/hysa-code',
+      'HTTP-Referer': 'https://github.com/klbmou/hysa-code',
       'X-Title': 'HYSA Code',
     };
     const res = await withTimeout(
@@ -206,7 +206,7 @@ async function checkOpenRouterDetailed(apiKey: string, debug: boolean): Promise<
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       'Authorization': `Bearer ${cleaned.key}`,
-      'HTTP-Referer': 'https://github.com/hysa-code',
+      'HTTP-Referer': 'https://github.com/klbmou/hysa-code',
       'X-Title': 'HYSA Code',
     };
     const getRes = await withTimeout(
@@ -228,7 +228,7 @@ async function checkOpenRouterDetailed(apiKey: string, debug: boolean): Promise<
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       'Authorization': `Bearer ${cleaned.key}`,
-      'HTTP-Referer': 'https://github.com/hysa-code',
+      'HTTP-Referer': 'https://github.com/klbmou/hysa-code',
       'X-Title': 'HYSA Code',
     };
     const body = JSON.stringify({
@@ -1138,7 +1138,7 @@ export async function runDoctor(debug = false, provider?: string, options: Docto
       if (!config.ninerouterRootUrl && !process.env.NINEROUTER_URL) {
         results.push({ name: '9Router Hint (Windows)', status: 'warn', message: 'In PowerShell: $env:NINEROUTER_URL="http://127.0.0.1:20128" then re-run' });
         results.push({ name: '9Router Test Health/Models', status: 'warn', message: 'curl http://127.0.0.1:20128/api/health ; curl http://127.0.0.1:20128/v1/models' });
-        results.push({ name: '9Router Test Chat', status: 'warn', message: `Invoke-RestMethod -Uri "http://127.0.0.1:20128/v1/chat/completions" -Method Post -ContentType "application/json" -Body '{"model":"oc/deepseek-v4-flash-free","messages":[{"role":"user","content":"hi"}],"stream":false}'` });
+        results.push({ name: '9Router Test Chat', status: 'warn', message: `Invoke-RestMethod -Uri "http://127.0.0.1:20128/v1/chat/completions" -Method Post -ContentType "application/json" -Body '{"model":"auto","messages":[{"role":"user","content":"hi"}],"stream":false}'` });
       }
     }
 

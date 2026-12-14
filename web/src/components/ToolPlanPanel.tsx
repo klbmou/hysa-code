@@ -4,19 +4,21 @@ import type { PlanAction, ActionResult } from './ToolActionCard.js';
 
 interface ToolPlanPanelProps {
   planId: string;
+  planHash: string;
   actions: PlanAction[];
   hasBlockedActions: boolean;
   hasExecutableActions: boolean;
-  onExecute: (planId: string, approvedActionIds: string[], rejectedActionIds: string[]) => Promise<void>;
+  onExecute: (planId: string, planHash: string, approvedActionIds: string[], rejectedActionIds: string[]) => Promise<ActionResult[]>;
   sessionId?: string;
 }
 
-export default function ToolPlanPanel({ planId, actions, hasBlockedActions, hasExecutableActions, onExecute, sessionId }: ToolPlanPanelProps) {
+export default function ToolPlanPanel({ planId, planHash, actions, hasBlockedActions, hasExecutableActions, onExecute, sessionId }: ToolPlanPanelProps) {
   const [approvedIds, setApprovedIds] = useState<Set<string>>(new Set());
   const [rejectedIds, setRejectedIds] = useState<Set<string>>(new Set());
   const [results, setResults] = useState<Map<string, ActionResult>>(new Map());
   const [executing, setExecuting] = useState(false);
   const [executed, setExecuted] = useState(false);
+  const [executeError, setExecuteError] = useState<string | undefined>(undefined);
 
   const handleApprove = useCallback((actionId: string) => {
     setApprovedIds(prev => {
@@ -46,26 +48,40 @@ export default function ToolPlanPanel({ planId, actions, hasBlockedActions, hasE
 
   const handleExecute = useCallback(async () => {
     setExecuting(true);
+    setExecuteError(undefined);
     try {
-      await onExecute(planId, Array.from(approvedIds), Array.from(rejectedIds));
+      const newResults = await onExecute(planId, planHash, Array.from(approvedIds), Array.from(rejectedIds));
+      const map = new Map<string, ActionResult>();
+      for (const r of newResults) {
+        map.set(r.actionId, r);
+      }
+      setResults(map);
+      setExecuted(true);
+    } catch (err: unknown) {
+      setExecuteError(err instanceof Error ? err.message : String(err));
     } finally {
       setExecuting(false);
     }
-  }, [planId, approvedIds, rejectedIds, onExecute]);
+  }, [planId, planHash, approvedIds, rejectedIds, onExecute]);
 
-  const setResultsFromExecute = useCallback((newResults: ActionResult[]) => {
-    const map = new Map<string, ActionResult>();
-    for (const r of newResults) {
-      map.set(r.actionId, r);
-    }
-    setResults(map);
-    setExecuted(true);
+  const handleReset = useCallback(() => {
+    setApprovedIds(new Set());
+    setRejectedIds(new Set());
+    setResults(new Map());
+    setExecuted(false);
+    setExecuteError(undefined);
   }, []);
 
   if (actions.length === 0) return null;
 
   const hasDecisions = approvedIds.size > 0 || rejectedIds.size > 0;
   const pendingCount = actions.filter(a => a.status !== 'blocked' && !approvedIds.has(a.id) && !rejectedIds.has(a.id)).length;
+
+  const resultList = Array.from(results.values());
+  const executedCount = resultList.filter(r => r.status === 'executed').length;
+  const skippedCount = resultList.filter(r => r.status === 'skipped').length;
+  const blockedCount = resultList.filter(r => r.status === 'blocked').length;
+  const failedCount = resultList.filter(r => r.status === 'failed').length;
 
   return (
     <div className="tool-plan-panel">
@@ -113,6 +129,21 @@ export default function ToolPlanPanel({ planId, actions, hasBlockedActions, hasE
           {executing && (
             <span className="tool-plan-executing">Executing...</span>
           )}
+        </div>
+      )}
+
+      {executeError && (
+        <div className="tool-plan-error">Execution failed: {executeError}</div>
+      )}
+
+      {executed && (
+        <div className="tool-plan-summary">
+          <span className="tool-plan-summary-title">Results</span>
+          <span className="ok">executed {executedCount}</span>
+          <span>skipped {skippedCount}</span>
+          <span>blocked {blockedCount}</span>
+          <span className={failedCount > 0 ? 'fail' : ''}>failed {failedCount}</span>
+          <button className="btn-reset" onClick={handleReset}>Reset</button>
         </div>
       )}
     </div>

@@ -5,7 +5,7 @@ import type { AIClient } from './types.js';
 const BASE_URL = 'https://openrouter.ai/api/v1';
 
 const OPENROUTER_HEADERS: Record<string, string> = {
-  'HTTP-Referer': 'https://github.com/hysa-code',
+  'HTTP-Referer': 'https://github.com/klbmou/hysa-code',
   'X-Title': 'HYSA Code',
 };
 

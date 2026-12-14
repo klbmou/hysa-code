@@ -236,5 +236,29 @@ describe('applyTaskBasedRouting', () => {
     const firstDeepSeek = result.findIndex(c => c.model.includes('deepseek'));
     assert.ok(firstGemini < firstDeepSeek, 'Gemini before DeepSeek for search without switching');
   });
+
+  it('strictly bypasses Arabic Gemini hijack when config.hysaModel is active', () => {
+    const cfg = makeConfig({
+      currentProvider: 'openai_router',
+      currentModel: 'deepseek-reasoner',
+      hysaModel: 'hysa-3.5-ultra',
+    });
+    const candidates = realisticDeepseekFirstCandidates();
+    const result = applyTaskBasedRouting(candidates, 'simple_chat', 'كيف حالك؟', cfg);
+    // When hysaModel is active, candidates must NOT be hijacked to Gemini
+    assert.equal(result[0].model, candidates[0].model, 'first candidate should remain untouched');
+    assert.deepEqual(result, candidates, 'candidate ordering must be strictly preserved');
+  });
+
+  it('strictly bypasses search hijack when config.hysaModel is active', () => {
+    const cfg = makeConfig({
+      currentProvider: 'gemini',
+      currentModel: 'gemini-2.5-flash',
+      hysaModel: 'hysa-3.5-flash',
+    });
+    const candidates = realisticDeepseekFirstCandidates();
+    const result = applyTaskBasedRouting(candidates, 'search', 'ابحث عن معلومات', cfg);
+    assert.deepEqual(result, candidates, 'candidate ordering must be strictly preserved');
+  });
 });
 

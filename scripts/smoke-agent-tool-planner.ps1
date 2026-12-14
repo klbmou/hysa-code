@@ -60,10 +60,10 @@ try {
 # 3. Verify CLI command registered
 Write-Host "`n--- CLI integration ---" -ForegroundColor Yellow
 $cliContent = Get-Content src/cli.ts -Raw
-if ($cliContent -match "program\.command\('plan-tools'\)") {
-  Write-Result "CLI plan-tools command registered" "OK"
+if ($cliContent -match "\.command\('agent'\)" -and $cliContent -match "\.command\('run'\)") {
+  Write-Result "CLI 'agent run' command registered" "OK"
 } else {
-  Write-Result "CLI plan-tools command registered" "FAIL"
+  Write-Result "CLI 'agent run' command registered" "FAIL"
 }
 if ($cliContent -match "import .* planToolActionsForTask") {
   Write-Result "tool planner imported in CLI" "OK"

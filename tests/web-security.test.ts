@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import express from 'express';
 import http from 'node:http';
 import { RateLimiter } from '../src/web/rate-limiter.js';
-import { securityHeaders, getClientIP, createOriginGuard, createEndpointBlocker, rateLimitResponse } from '../src/web/security.js';
+import { securityHeaders, getClientIP, createOriginGuard, createEndpointBlocker, rateLimitResponse, createCorsMiddleware, createPublicAccessGuard, createLocalOnlyGuard, assertStartupSecurityConfig } from '../src/web/security.js';
 
 // ── HTTP helper (same pattern as web-server-routes.test.ts) ──
 
@@ -79,11 +79,14 @@ describe('RateLimiter (unit)', () => {
   });
 
   it('allows after window expires (single key)', () => {
-    const limiter = new RateLimiter({ windowMs: 1, maxRequests: 1 }); // 1ms window
+    let now = 1000;
+    const limiter = new RateLimiter({ windowMs: 1000, maxRequests: 1 }, () => now);
     assert.equal(limiter.check('ip-window').allowed, true);
-    // After the window expires, the next check should reset
-    const result = limiter.check('ip-window');
-    assert.equal(result.allowed, false, 'Should still be limited (1ms window not yet expired)');
+    // Within the window the key stays limited.
+    assert.equal(limiter.check('ip-window').allowed, false, 'Should still be limited inside the window');
+    // After the window expires, the next check resets the bucket.
+    now += 1001;
+    assert.equal(limiter.check('ip-window').allowed, true, 'Should be allowed after the window expires');
   });
 
   it('clear resets all buckets', () => {
@@ -252,7 +255,7 @@ describe('Production endpoint blocking', () => {
     }
   });
 
-  it('/api/run and /api/yolo allowed in dev mode', async () => {
+  it('/api/run and /api/yolo are default-deny even in dev mode', async () => {
     const app = express();
     app.use(express.json());
     const blocker = createEndpointBlocker({ envVar: 'HYSA_ENABLE_DANGEROUS_WEB_ACTIONS', label: 'dangerous', isProduction: false });
@@ -266,16 +269,49 @@ describe('Production endpoint blocking', () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ command: 'echo test' }),
       });
-      assert.equal(res1.status, 200, 'Run endpoint should be allowed in dev mode');
+      assert.equal(res1.status, 403, 'Run endpoint must be disabled unless explicitly enabled');
+      assert.equal(res1.json.error, 'ENDPOINT_DISABLED');
 
       const res2 = await fetchJson(`${baseUrl}/api/yolo`);
-      assert.equal(res2.status, 200, 'YOLO endpoint should be allowed in dev mode');
+      assert.equal(res2.status, 403, 'YOLO endpoint must be disabled unless explicitly enabled');
+      assert.equal(res2.json.error, 'ENDPOINT_DISABLED');
     } finally {
       server.close();
     }
   });
 
-  it('debug endpoint allowed in dev mode without env var', async () => {
+  it('/api/run and /api/yolo allow dev requests when HYSA_ENABLE_DANGEROUS_WEB_ACTIONS=true', async () => {
+    const orig = process.env.HYSA_ENABLE_DANGEROUS_WEB_ACTIONS;
+    process.env.HYSA_ENABLE_DANGEROUS_WEB_ACTIONS = 'true';
+
+    const app = express();
+    app.use(express.json());
+    const blocker = createEndpointBlocker({ envVar: 'HYSA_ENABLE_DANGEROUS_WEB_ACTIONS', label: 'dangerous', isProduction: false });
+    app.post('/api/run', blocker, (_req, res) => res.json({ ok: true }));
+    app.get('/api/yolo', blocker, (_req, res) => res.json({ enabled: false }));
+
+    const { server, baseUrl } = await createTestServer(app);
+    try {
+      const res1 = await fetchJson(`${baseUrl}/api/run`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ command: 'echo test' }),
+      });
+      assert.equal(res1.status, 200);
+
+      const res2 = await fetchJson(`${baseUrl}/api/yolo`);
+      assert.equal(res2.status, 200);
+    } finally {
+      server.close();
+      if (orig === undefined) delete process.env.HYSA_ENABLE_DANGEROUS_WEB_ACTIONS;
+      else process.env.HYSA_ENABLE_DANGEROUS_WEB_ACTIONS = orig;
+    }
+  });
+
+  it('debug endpoint is default-deny even in dev mode', async () => {
+    const orig = process.env.HYSA_ENABLE_DEBUG_API;
+    delete process.env.HYSA_ENABLE_DEBUG_API;
+
     const app = express();
     const blocker = createEndpointBlocker({ envVar: 'HYSA_ENABLE_DEBUG_API', label: 'debug', isProduction: false });
     app.get('/api/debug/image', blocker, (_req, res) => res.json({ ok: true }));
@@ -283,9 +319,11 @@ describe('Production endpoint blocking', () => {
     const { server, baseUrl } = await createTestServer(app);
     try {
       const res = await fetchJson(`${baseUrl}/api/debug/image?prompt=cat`);
-      assert.equal(res.status, 200, 'Debug endpoint should be allowed in dev mode');
+      assert.equal(res.status, 403, 'Debug endpoint must be disabled unless explicitly enabled');
+      assert.equal(res.json.error, 'ENDPOINT_DISABLED');
     } finally {
       server.close();
+      if (orig !== undefined) process.env.HYSA_ENABLE_DEBUG_API = orig;
     }
   });
 
@@ -344,17 +382,39 @@ describe('Origin guard', () => {
     }
   });
 
-  it('allows all origins in dev mode even with HYSA_ALLOWED_ORIGINS set', async () => {
+  it('blocks unknown origins in dev mode too', async () => {
     const app = express();
     app.use(createOriginGuard({ isProduction: false, allowedOrigins: 'https://example.com' }));
     app.get('/api/test', (_req, res) => res.json({ ok: true }));
 
     const { server, baseUrl } = await createTestServer(app);
     try {
-      const res = await fetchJson(`${baseUrl}/api/test`, {
+      const bad = await fetchJson(`${baseUrl}/api/test`, {
         headers: { Origin: 'https://evil.com' },
       });
-      assert.equal(res.status, 200, 'Should allow any origin in dev mode');
+      assert.equal(bad.status, 403, 'Unknown origins must be rejected in every mode');
+      assert.equal(bad.json.error, 'ORIGIN_NOT_ALLOWED');
+
+      const good = await fetchJson(`${baseUrl}/api/test`, {
+        headers: { Origin: 'https://example.com' },
+      });
+      assert.equal(good.status, 200);
+    } finally {
+      server.close();
+    }
+  });
+
+  it('always allows the local UI origins', async () => {
+    const app = express();
+    app.use(createOriginGuard({ isProduction: true }));
+    app.get('/api/test', (_req, res) => res.json({ ok: true }));
+
+    const { server, baseUrl } = await createTestServer(app);
+    try {
+      const res = await fetchJson(`${baseUrl}/api/test`, {
+        headers: { Origin: 'http://localhost:8787' },
+      });
+      assert.equal(res.status, 200);
     } finally {
       server.close();
     }
@@ -413,29 +473,202 @@ describe('Security headers', () => {
 
 describe('getClientIP', () => {
 
-  it('uses x-forwarded-for first IP', () => {
-    const req = { headers: { 'x-forwarded-for': '203.0.113.1, 198.51.100.2' }, ip: '10.0.0.1', socket: { remoteAddress: '::1' } } as any;
-    assert.equal(getClientIP(req), '203.0.113.1');
+  it('ignores spoofed x-forwarded-for unless HYSA_TRUST_PROXY is set', () => {
+    const orig = process.env.HYSA_TRUST_PROXY;
+    delete process.env.HYSA_TRUST_PROXY;
+    try {
+      const req = { headers: { 'x-forwarded-for': '203.0.113.1, 198.51.100.2' }, ip: '10.0.0.1', socket: { remoteAddress: '::1' } } as any;
+      assert.equal(getClientIP(req), '::1');
+    } finally {
+      if (orig !== undefined) process.env.HYSA_TRUST_PROXY = orig;
+    }
   });
 
-  it('strips spaces from x-forwarded-for', () => {
-    const req = { headers: { 'x-forwarded-for': '  203.0.113.1  , 198.51.100.2  ' }, ip: '10.0.0.1', socket: { remoteAddress: '::1' } } as any;
-    assert.equal(getClientIP(req), '203.0.113.1');
+  it('trusts x-forwarded-for when HYSA_TRUST_PROXY=true', () => {
+    const orig = process.env.HYSA_TRUST_PROXY;
+    process.env.HYSA_TRUST_PROXY = 'true';
+    try {
+      const req = { headers: { 'x-forwarded-for': '203.0.113.1, 198.51.100.2' }, ip: '10.0.0.1', socket: { remoteAddress: '::1' } } as any;
+      assert.equal(getClientIP(req), '203.0.113.1');
+    } finally {
+      if (orig === undefined) delete process.env.HYSA_TRUST_PROXY;
+      else process.env.HYSA_TRUST_PROXY = orig;
+    }
   });
 
-  it('falls back to req.ip when no x-forwarded-for', () => {
+  it('trusts CF-Connecting-IP only when the direct peer is loopback', () => {
+    const localReq = { headers: { 'cf-connecting-ip': '203.0.113.9' }, socket: { remoteAddress: '::1' } } as any;
+    assert.equal(getClientIP(localReq), '203.0.113.9');
+
+    const remoteReq = { headers: { 'cf-connecting-ip': '203.0.113.9' }, socket: { remoteAddress: '198.51.100.4' } } as any;
+    assert.equal(getClientIP(remoteReq), '198.51.100.4');
+  });
+
+  it('falls back to socket.remoteAddress before req.ip', () => {
     const req = { headers: {}, ip: '10.0.0.1', socket: { remoteAddress: '::1' } } as any;
-    assert.equal(getClientIP(req), '10.0.0.1');
+    assert.equal(getClientIP(req), '::1');
   });
 
-  it('falls back to socket.remoteAddress when no headers or ip', () => {
-    const req = { headers: {}, socket: { remoteAddress: '::1' } } as any;
-    assert.equal(getClientIP(req), '::1');
+  it('falls back to req.ip when no socket peer', () => {
+    const req = { headers: {}, ip: '10.0.0.1', socket: {} } as any;
+    assert.equal(getClientIP(req), '10.0.0.1');
   });
 
   it('falls back to unknown when nothing available', () => {
     const req = { headers: {}, socket: {} } as any;
     assert.equal(getClientIP(req), 'unknown');
+  });
+
+});
+
+// ─────────────────────────────────────────────────────────────
+// 7. CORS, auth, host guard, startup fail-closed
+// ─────────────────────────────────────────────────────────────
+
+describe('CORS allowlist', () => {
+
+  it('reflects allowed origins and sets Vary: Origin', () => {
+    const req = { headers: { origin: 'http://localhost:8787' }, method: 'GET' } as any;
+    const setHeaders: Record<string, string> = {};
+    let nextCalled = false;
+    const res = { setHeader: (k: string, v: string) => { setHeaders[k] = v; } } as any;
+    createCorsMiddleware()(req, res, () => { nextCalled = true; });
+
+    assert.equal(setHeaders['Access-Control-Allow-Origin'], 'http://localhost:8787');
+    assert.equal(setHeaders['Vary'], 'Origin');
+    assert.equal(setHeaders['Access-Control-Allow-Credentials'], 'true');
+    assert.ok(nextCalled);
+  });
+
+  it('never reflects arbitrary origins', () => {
+    const req = { headers: { origin: 'https://evil.com' }, method: 'GET' } as any;
+    const setHeaders: Record<string, string> = {};
+    let nextCalled = false;
+    const res = { setHeader: (k: string, v: string) => { setHeaders[k] = v; } } as any;
+    createCorsMiddleware()(req, res, () => { nextCalled = true; });
+
+    assert.equal(setHeaders['Access-Control-Allow-Origin'], undefined);
+    assert.ok(nextCalled, 'actual request is rejected later by the origin guard');
+  });
+
+  it('fails disallowed preflights closed', () => {
+    const req = { headers: { origin: 'https://evil.com' }, method: 'OPTIONS' } as any;
+    let status = 0;
+    let body: any;
+    let ended = false;
+    const res = {
+      setHeader: () => {},
+      status: (s: number) => { status = s; return res; },
+      json: (b: any) => { body = b; return res; },
+      end: () => { ended = true; },
+    } as any;
+    createCorsMiddleware()(req, res, () => { throw new Error('should not call next'); });
+
+    assert.equal(ended, false);
+    assert.equal(status, 403);
+    assert.equal(body.error, 'ORIGIN_NOT_ALLOWED');
+  });
+
+});
+
+describe('Public access guard', () => {
+
+  function remoteReq(headers: Record<string, string> = {}): any {
+    return { headers, socket: { remoteAddress: '198.51.100.4' } };
+  }
+
+  it('blocks remote requests without a key in dev mode', () => {
+    const origKey = process.env.HYSA_PUBLIC_API_KEY;
+    const origUrl = process.env.HYSA_PUBLIC_URL;
+    delete process.env.HYSA_PUBLIC_API_KEY;
+    delete process.env.HYSA_PUBLIC_URL;
+    try {
+      let status = 0;
+      const res = { status: (s: number) => { status = s; return res; }, json: () => res } as any;
+      createPublicAccessGuard()(remoteReq(), res, () => { throw new Error('should not pass'); });
+      assert.equal(status, 401);
+    } finally {
+      if (origKey !== undefined) process.env.HYSA_PUBLIC_API_KEY = origKey;
+      if (origUrl !== undefined) process.env.HYSA_PUBLIC_URL = origUrl;
+    }
+  });
+
+  it('allows remote requests with a valid x-api-key', () => {
+    const origKey = process.env.HYSA_PUBLIC_API_KEY;
+    const origUrl = process.env.HYSA_PUBLIC_URL;
+    process.env.HYSA_PUBLIC_API_KEY = 'test-key-123';
+    delete process.env.HYSA_PUBLIC_URL;
+    try {
+      let nextCalled = false;
+      createPublicAccessGuard()(
+        remoteReq({ 'x-api-key': 'test-key-123' }),
+        {} as any,
+        () => { nextCalled = true; },
+      );
+      assert.ok(nextCalled);
+    } finally {
+      if (origKey === undefined) delete process.env.HYSA_PUBLIC_API_KEY;
+      else process.env.HYSA_PUBLIC_API_KEY = origKey;
+      if (origUrl !== undefined) process.env.HYSA_PUBLIC_URL = origUrl;
+    }
+  });
+
+  it('rejects keys supplied via query string (?api_key=)', () => {
+    const origKey = process.env.HYSA_PUBLIC_API_KEY;
+    process.env.HYSA_PUBLIC_API_KEY = 'test-key-123';
+    try {
+      let status = 0;
+      const res = { status: (s: number) => { status = s; return res; }, json: () => res } as any;
+      const req = { ...remoteReq(), query: { api_key: 'test-key-123' }, originalUrl: '/api/chat?api_key=test-key-123' };
+      createPublicAccessGuard()(req, res, () => { throw new Error('should not pass'); });
+      assert.equal(status, 401);
+    } finally {
+      if (origKey === undefined) delete process.env.HYSA_PUBLIC_API_KEY;
+      else process.env.HYSA_PUBLIC_API_KEY = origKey;
+    }
+  });
+
+  it('local-only guard rejects proxied requests even from loopback', () => {
+    let status = 0;
+    const res = { status: (s: number) => { status = s; return res; }, json: () => res } as any;
+    const req = { headers: { 'x-forwarded-for': '203.0.113.1' }, socket: { remoteAddress: '127.0.0.1' }, originalUrl: '/api/config' };
+    createLocalOnlyGuard()(req, res, () => { throw new Error('should not pass'); });
+    assert.equal(status, 403);
+  });
+
+  it('startup fails closed in production without HYSA_PUBLIC_API_KEY', () => {
+    const origEnv = process.env.NODE_ENV;
+    const origKey = process.env.HYSA_PUBLIC_API_KEY;
+    const origUrl = process.env.HYSA_PUBLIC_URL;
+    process.env.NODE_ENV = 'production';
+    delete process.env.HYSA_PUBLIC_API_KEY;
+    delete process.env.HYSA_PUBLIC_URL;
+    try {
+      assert.throws(() => assertStartupSecurityConfig(), /HYSA_PUBLIC_API_KEY is required/);
+    } finally {
+      if (origEnv === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = origEnv;
+      if (origKey !== undefined) process.env.HYSA_PUBLIC_API_KEY = origKey;
+      if (origUrl !== undefined) process.env.HYSA_PUBLIC_URL = origUrl;
+    }
+  });
+
+  it('startup succeeds in production with a key configured', () => {
+    const origEnv = process.env.NODE_ENV;
+    const origKey = process.env.HYSA_PUBLIC_API_KEY;
+    const origUrl = process.env.HYSA_PUBLIC_URL;
+    process.env.NODE_ENV = 'production';
+    process.env.HYSA_PUBLIC_API_KEY = 'test-key-123';
+    delete process.env.HYSA_PUBLIC_URL;
+    try {
+      assert.doesNotThrow(() => assertStartupSecurityConfig());
+    } finally {
+      if (origEnv === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = origEnv;
+      if (origKey === undefined) delete process.env.HYSA_PUBLIC_API_KEY;
+      else process.env.HYSA_PUBLIC_API_KEY = origKey;
+      if (origUrl !== undefined) process.env.HYSA_PUBLIC_URL = origUrl;
+    }
   });
 
 });

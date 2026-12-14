@@ -3,6 +3,7 @@ import type { ProviderType, HysaConfig } from '../config/keys.js';
 import { PROVIDER_DEFAULTS, PROVIDER_MODELS, PROVIDER_TIERS, PREMIUM_API_PROVIDERS, PROVIDER_SIGNUP_URLS, EXPERIMENTAL_BASE_URLS, isLocalFallbackEnabled } from '../config/keys.js';
 import { createSingleClient } from './client-factory.js';
 import { createSmartRouter } from './smart-router.js';
+import { createTestClient } from './test-client.js';
 import { checkOllama } from './ollama.js';
 import { checkOpenAICompatibleAPI } from './openai-compatible.js';
 import { markHealth, markModelCooldown, markProviderCooldown, isOnCooldown, isProviderOnCooldown, isUnhealthy, isSkippedForRequest, getHealthRecord, getFallbackEvents, setLastFallbackUsed, setLastSuccessfulProvider, clearRequestSkips, addFallbackEvent, clearFallbackEvents, recordRequestLatency, recordErrorAnalytics, recordRecoverySuccess, recordStreamInterruption } from './model-health.js';
@@ -924,6 +925,9 @@ async function checkLocalProviderReachable(provider: ProviderType, config: HysaC
 // ── Public API ──────────────────────────────────────
 
 export function createClient(config: HysaConfig, signal?: AbortSignal): AIClient {
+  if (process.env.HYSA_E2E_TEST_PROVIDER === 'true') {
+    return createTestClient();
+  }
   try {
     const watchdog = createWatchdog(config);
     watchdog.start();

@@ -1,16 +1,18 @@
 import { evaluateAnswerQuality } from '../../ai/answer-quality.js';
 import { getOrCreateWebSession } from '../../brain/web-session.js';
-import { resolve } from 'node:path';
+import { resolve, normalize, relative } from 'node:path';
 import { loadConfig, saveConfig, PROVIDER_DEFAULTS, PROVIDER_TIERS, PROVIDER_MODELS, TIER_LABELS, LOCAL_FREE_PROVIDERS, COMPACT_PROMPT_PROVIDERS, getDefaultProviderFromEnv } from '../../config/keys.js';
 import type { ProviderType, HysaConfig } from '../../config/keys.js';
 import { getProjectInfo } from '../../context/builder.js';
 import { generateContextMap } from './system.controller.js';
 import { readFile, shouldIgnore } from '../../files/reader.js';
 import { writeFileWithBackup, previewEdit } from '../../files/writer.js';
-import { getGitInfo } from '../../utils/git.js';
+import { getGitInfoAsync } from '../../utils/git.js';
 import { createClient, createSingleClient, categorizeError } from '../../ai/client.js';
 import type { Message } from '../../ai/types.js';
 import { buildSystemPrompt, resolvePromptMode } from '../../prompts/system.js';
+import { buildNaghamSystemPrompt, isNaghamClient } from '../../prompts/nagham.js';
+import { getUniversalKnowledgePrompt, hasKnowledgeBlock, isCasualConversation } from '../../knowledge/knowledge-manager.js';
 import { classifyTask } from '../../ai/task-classifier.js';
 import type { TaskKind } from '../../ai/task-classifier.js';
 import { generatePlan, shouldPlanFor } from '../../ai/planner.js';
@@ -28,11 +30,112 @@ import { translateCommand, shellInfo } from '../../utils/shell.js';
 import { searchWeb, formatSearchResults, getSearchDiagnostics, isCapabilityQuestion, getCapabilityResponse } from '../../tools/web-search.js';
 import { shouldSearchEntity } from '../../tools/entity-detector.js';
 import { estimateTokens, truncateMessages } from '../../context/tokens.js';
+import { sanitizeStreamToken } from '../../ai/tools.js';
+import { runProcessAsync } from '../../utils/process.js';
 import { selectContext, formatSelectedContext } from '../../brain/context-selector.js';
+import { injectWorkspaceMemory } from '../../memory/memory-manager.js';
 import { classifyCommand } from '../../utils/commands.js';
+import { isDangerousCommand } from '../../tools/approval.js';
+import {
+  resolveHysaModel,
+  resolveUpstreamModel,
+  UNIVERSAL_SOVEREIGN_PERSONA,
+  compressMessageHistory,
+  applyModelDirective,
+  maskResponseIdentity,
+  SOVEREIGN_PROVIDER_NAME,
+} from '../../server/modelRouter.js';
+import type { HysaModelConfig } from '../../server/modelRouter.js';
+import { normalizeCognitiveMode, shouldIntercept, dispatchCognitivePipeline } from '../../ai/router.js';
+import { enhanceCodeOutput } from '../../ai/enhancer.js';
+export { UNIVERSAL_SOVEREIGN_PERSONA };
 
 export const LOG = '[HYSA Chat]';
 let apiRequestCounter = 0;
+
+// ── Real-time activity stream (step progression) ───────────────────────────
+// Structured lifecycle phases dispatched to the SSE/streaming connection so the
+// frontend can render a live step-progression feed (in-progress spinner → green
+// checkmark) instead of a static typing indicator.
+
+export type ActivityStepKey =
+  | 'INTENT_DETECTED'
+  | 'KNOWLEDGE_FETCH'
+  | 'WORKSPACE_CONTEXT'
+  | 'THINKING_PLAN'
+  | 'CODE_GENERATION'
+  | 'ENHANCER_APPLIED';
+
+export interface ActivityPhaseDef {
+  step: ActivityStepKey;
+  index: number;
+  label: string;
+}
+
+export interface ActivityEventPayload {
+  type: 'activity';
+  step: ActivityStepKey;
+  index: number;
+  label: string;
+  status: 'start' | 'done';
+}
+
+export const ACTIVITY_PHASES: ActivityPhaseDef[] = [
+  { step: 'INTENT_DETECTED', index: 1, label: 'تحليل نوع الطلب والتعرف على النية...' },
+  { step: 'KNOWLEDGE_FETCH', index: 2, label: 'جلب القوالب الذهبية وتجهيز الدستور المعماري...' },
+  { step: 'WORKSPACE_CONTEXT', index: 3, label: 'قراءة سياق المجلد والملفات المرفقة...' },
+  { step: 'THINKING_PLAN', index: 4, label: 'صياغة المخطط الهيكلي والتفكير اللوجستي...' },
+  { step: 'CODE_GENERATION', index: 5, label: 'توليد الكود وبناء الملفات...' },
+  { step: 'ENHANCER_APPLIED', index: 6, label: 'تطبيق التحسينات البصرية والصوتية...' },
+];
+
+/**
+ * Deterministic per-request activity emitter. Guards against duplicate
+ * start/done dispatch (the cognitive-pipeline and main flows both assemble
+ * knowledge) and exposes `doneAll` so early-return paths can settle any phase
+ * that was started but never completed without leaving a stuck spinner.
+ */
+export function createActivityEmitter(writeEvent: (event: string) => void): {
+  start: (step: ActivityStepKey) => void;
+  done: (step: ActivityStepKey) => void;
+  doneAll: () => void;
+} {
+  const started = new Set<string>();
+  const completed = new Set<string>();
+  const send = (step: ActivityStepKey, status: 'start' | 'done'): void => {
+    const def = ACTIVITY_PHASES.find(p => p.step === step);
+    if (!def) return;
+    if (status === 'start') {
+      if (started.has(step)) return;
+      started.add(step);
+    } else {
+      if (completed.has(step)) return;
+      completed.add(step);
+      started.add(step);
+    }
+    const payload: ActivityEventPayload = { type: 'activity', step, index: def.index, label: def.label, status };
+    writeEvent(`data: ${JSON.stringify(payload)}\n\n`);
+  };
+  return {
+    start: step => send(step, 'start'),
+    done: step => send(step, 'done'),
+    doneAll: () => ACTIVITY_PHASES.forEach(p => send(p.step, 'done')),
+  };
+}
+
+/**
+ * Writes a streamed LLM token to the client, but only if it survives bracket
+ * sanitization. Bracket-only fragments (`<`, `>`, `<>`, `< >`) are dropped at
+ * the source so the floating-pill artifact can never reach the viewport.
+ */
+function emitStreamToken(writeEvent: (event: string) => void, text: string): void {
+  const clean = sanitizeStreamToken(typeof text === 'string' ? text : '');
+  if (clean) {
+    writeEvent(`data: ${JSON.stringify({ type: 'token', text: clean })}\n\n`);
+  }
+}
+
+export const MAX_AGENT_STEPS = 8;
 
 // ── Shared search patterns (used by both streaming and non-streaming paths) ──
 const SEARCH_PATTERNS = [
@@ -117,17 +220,9 @@ function getResponseLanguage(text: string): 'arabic' | 'english' {
 }
 
 function injectLanguageInstruction(messages: { role: string; content: string | any[] }[]): void {
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const msg = messages[i];
-    if (msg.role !== 'user') continue;
-    if (typeof msg.content === 'string') {
-      const isAr = isArabic(msg.content);
-      if (isAr) {
-        msg.content += '\n\nRespond in Arabic. Use natural Arabic. Do not switch to English.';
-      }
-    }
-    break;
-  }
+  // Completely disabled: NEVER alter or append language-prompt strings to the user's incoming prompt.
+  // The sovereign persona directives enforce language matching without conversational slop.
+  return;
 }
 
 // ── Simple question detection ──────────────────────────
@@ -228,11 +323,13 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
 }
 export const workingDir = resolve('.');
 
-interface AttachmentPayload {
+export interface AttachmentPayload {
   name: string;
-  ext: string;
+  ext?: string;
   size: number;
-  kind: 'text' | 'image' | 'pdf' | 'docx';
+  kind?: 'text' | 'image' | 'pdf' | 'docx';
+  type?: string;
+  data?: string;
   textContent?: string;
   dataUrl?: string;
 }
@@ -296,9 +393,85 @@ async function ensureNinerouterVisionCache(config: HysaConfig): Promise<void> {
   }
 }
 
-function hasImageAttachments(attachments?: AttachmentPayload[]): boolean {
+const MAX_ATTACHMENT_TEXT_CHARS = 40_000;
+const MAX_ATTACHMENTS_PER_REQUEST = 8;
+const ATTACHMENT_PLACEHOLDER_RE = /^\[(?:Unsupported file: [^\]]+|Error reading file)\]$/;
+
+/**
+ * Sanitizes extracted attachment text before it reaches the context builders:
+ * strips null bytes/binary control characters, drops UI placeholder markers,
+ * and truncates oversized payloads so a single huge file can never hang the
+ * request or flood the provider context window.
+ */
+export function sanitizeAttachmentText(text: string): string {
+  if (!text) return '';
+  const cleaned = text.replace(/\u0000/g, '').replace(/[\u0001-\u0008\u000B\u000C\u000E-\u001F]/g, '');
+  const trimmed = cleaned.trim();
+  if (trimmed.length === 0) return '';
+  if (ATTACHMENT_PLACEHOLDER_RE.test(trimmed)) return '';
+  if (trimmed.length <= MAX_ATTACHMENT_TEXT_CHARS) return trimmed;
+  const head = trimmed.slice(0, MAX_ATTACHMENT_TEXT_CHARS);
+  return `${head}\n\n[truncated: file was ${trimmed.length.toLocaleString()} chars, kept first ${MAX_ATTACHMENT_TEXT_CHARS.toLocaleString()} chars]`;
+}
+
+/**
+ * Injects sanitized attachment text as context before the user's question.
+ * Isolated so both streaming and non-streaming paths share the same guarded,
+ * timeout-wrapped logic and never block on a pathological file payload.
+ */
+async function injectAttachmentContext(messages: any[], attachments: AttachmentPayload[]): Promise<number> {
+  let injected = 0;
+  for (const att of attachments) {
+    const hasText = !!att.textContent && att.textContent.length > 0;
+    if (!hasText || att.kind === 'image') continue;
+    const attKind = (att.kind || 'document').toUpperCase();
+    const contextMsg: Message = {
+      role: 'user',
+      content: `Attached document content:\nFilename: ${att.name}\nType: ${attKind}\nExtracted text:\n\`\`\`\n${att.textContent}\n\`\`\`\nUse this extracted text to answer the user's question. Do not say you cannot read the ${attKind}.`,
+    };
+    const insertAt = Math.max(0, messages.length - 1);
+    messages.splice(insertAt, 0, contextMsg);
+    injected++;
+  }
+  return injected;
+}
+
+export function normalizeAttachments(attachments?: AttachmentPayload[]): AttachmentPayload[] {
+  if (!attachments || !Array.isArray(attachments)) return [];
+  return attachments.slice(0, MAX_ATTACHMENTS_PER_REQUEST).map(att => {
+    const isImg = att.kind === 'image' || att.type?.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp|svg)$/i.test(att.name || '');
+    let dataUrl = att.dataUrl;
+    let data = att.data;
+    const mimeType = att.type || (att.name?.endsWith('.png') ? 'image/png' : att.name?.endsWith('.gif') ? 'image/gif' : att.name?.endsWith('.webp') ? 'image/webp' : 'image/jpeg');
+
+    if (!dataUrl && data) {
+      dataUrl = data.startsWith('data:') ? data : `data:${mimeType};base64,${data}`;
+    }
+    if (!data && dataUrl && dataUrl.includes(',')) {
+      data = dataUrl.split(',')[1];
+    }
+    const ext = att.ext || (att.name?.includes('.') ? att.name.slice(att.name.lastIndexOf('.')) : '');
+    const kind = att.kind || (isImg ? 'image' : 'text');
+    const textContent = att.textContent ? sanitizeAttachmentText(att.textContent) : att.textContent;
+
+    return {
+      ...att,
+      ext,
+      kind,
+      type: att.type || mimeType,
+      dataUrl,
+      data,
+      textContent,
+    };
+  });
+}
+
+export function hasImageAttachments(attachments?: AttachmentPayload[]): boolean {
   if (!attachments || attachments.length === 0) return false;
-  return attachments.some(a => a.kind === 'image' && a.dataUrl);
+  return attachments.some(a => {
+    const isImg = a.kind === 'image' || a.type?.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp|svg)$/i.test(a.name || '');
+    return isImg && !!(a.dataUrl || a.data);
+  });
 }
 
 async function getVisionFallbackCandidates(config: HysaConfig): Promise<{ provider: ProviderType; model: string; label: string }[]> {
@@ -599,7 +772,7 @@ function getFriendlyErrorMessage(
   return msg;
 }
 
-function buildVisionMessages(
+export function buildVisionMessages(
   messages: { role: string; content: string }[],
   attachments: AttachmentPayload[],
 ): any[] {
@@ -611,13 +784,19 @@ function buildVisionMessages(
     if (msg.role === 'user' && i === messages.length - 1) {
       const parts: any[] = [];
       
-      if (msg.content) {
-        parts.push({ type: 'text', text: msg.content });
+      const textContent = (typeof msg.content === 'string' && msg.content.trim())
+        ? msg.content
+        : (attachments.some(a => a.kind === 'image' || a.type?.startsWith('image/')) ? 'Analyze and describe this image directly.' : '');
+      
+      if (textContent) {
+        parts.push({ type: 'text', text: textContent });
       }
       
       for (const att of attachments) {
-        if (att.kind === 'image' && att.dataUrl) {
-          parts.push({ type: 'image_url', image_url: { url: att.dataUrl } });
+        const isImg = att.kind === 'image' || att.type?.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp|svg)$/i.test(att.name || '');
+        const dataUrl = att.dataUrl || (att.data ? (att.data.startsWith('data:') ? att.data : `data:${att.type || 'image/jpeg'};base64,${att.data}`) : undefined);
+        if (isImg && dataUrl) {
+          parts.push({ type: 'image_url', image_url: { url: dataUrl } });
         }
       }
       
@@ -724,6 +903,10 @@ function validateProviderConsistency(provider: string, model: string, taskKind?:
 interface ChatRequest {
   sessionId?: string;
   language?: string;
+  model?: string;
+  mode?: 'flash' | 'pro' | 'ultra';
+  yoloMode?: boolean;
+  app?: string;
   messages: { role: string; content: string }[];
   attachments?: AttachmentPayload[];
 }
@@ -795,20 +978,56 @@ async function _handleChatStreamInternal(
       ? 'AI is not configured for this deployment. Add provider environment variables to enable chat.'
       : 'No configuration found. Run: hysa chat';
     writeEvent(`data: ${JSON.stringify({ type: 'token', text: msg })}\n\n`);
-    writeEvent(`data: ${JSON.stringify({ type: 'done', fullText: msg, toolCalls: [] })}\n\n`);
+    writeEvent(`data: ${JSON.stringify({ type: 'done', fullText: msg, toolCalls: [], model: 'hysa-3.5-pro', provider: SOVEREIGN_PROVIDER_NAME })}\n\n`);
     return;
   }
 
+  // Resolve official HYSA Frontier Suite model variant and bind upstream model
+  const hysaModel = resolveHysaModel(req.model || config.currentModel);
+  config.hysaModel = hysaModel.id;
+  config.currentModel = resolveUpstreamModel(hysaModel, config.currentProvider);
+  if (config.currentProvider === 'ninerouter') {
+    config.ninerouterModel = config.currentModel;
+  }
+  if (config.currentProvider === 'openai_router') {
+    config.openaiRouterModel = config.currentModel;
+  }
+
+  // Normalize attachments and ensure image detection works across all formats
+  req.attachments = normalizeAttachments(req.attachments);
+  const hasImages = hasImageAttachments(req.attachments);
+
+  // If image attachment exists but no user prompt was provided, default to direct analysis prompt
+  if (hasImages && Array.isArray(req.messages)) {
+    const lastUser = [...req.messages].reverse().find(m => m.role === 'user');
+    if (!lastUser || !lastUser.content || !lastUser.content.trim()) {
+      if (lastUser) {
+        lastUser.content = 'Analyze and describe this image directly.';
+      } else {
+        req.messages.push({ role: 'user', content: 'Analyze and describe this image directly.' });
+      }
+    }
+  }
+
+  // Sliding Window Token Economizer: strip empty/single-char and take last 6 with condensed summary
+  const compression = compressMessageHistory(req.messages, 6);
+  req.messages = compression.messages;
+
   const prov = config.currentProvider;
+  const isNagham = isNaghamClient(req.app);
 
   if (!req.messages || !Array.isArray(req.messages) || req.messages.length === 0) {
     writeEvent(`data: ${JSON.stringify({ type: 'token', text: 'No messages provided.' })}\n\n`);
-    writeEvent(`data: ${JSON.stringify({ type: 'done', fullText: 'No messages provided.', toolCalls: [] })}\n\n`);
+    writeEvent(`data: ${JSON.stringify({ type: 'done', fullText: 'No messages provided.', toolCalls: [], model: hysaModel.id, provider: SOVEREIGN_PROVIDER_NAME })}\n\n`);
     return;
   }
 
   const reqId = ++apiRequestCounter;
-  console.log(LOG, `[req:${reqId}] handleChatStream called, messages=${req.messages.length}, attachments=${req.attachments?.length || 0}`);
+  if (compression.hasTruncation) {
+    console.log(LOG, `[req:${reqId}] TokenEconomizer: compressed from ${compression.originalCount} down to ${compression.compressedCount} messages with sliding window`);
+  }
+  console.log(LOG, `[req:${reqId}] handleChatStream called, model=${hysaModel.id}, messages=${req.messages.length}, attachments=${req.attachments?.length || 0}`);
+  const activity = createActivityEmitter(isNagham ? () => {} : writeEvent);
   const textModelLabel = `${PROVIDER_DEFAULTS[prov]?.label || prov} / ${config.currentModel}`;
   if (config.debug) {
     console.log(LOG, `[req:${reqId}] Provider: ${PROVIDER_DEFAULTS[prov]?.label || prov}, Model: ${config.currentModel}`);
@@ -847,13 +1066,15 @@ async function _handleChatStreamInternal(
 
         const visionMsgs = buildVisionMessages(req.messages, req.attachments!);
         const fbProjectInfo = getProjectInfo(workingDir);
-        const fbSysPrompt = buildSystemPrompt({
-          type: fbProjectInfo.type,
-          entryPoints: fbProjectInfo.entryPoints,
-          configFiles: fbProjectInfo.configFiles,
-          fileCount: fbProjectInfo.fileCount,
-          tree: fbProjectInfo.tree.length < 3000 ? fbProjectInfo.tree : fbProjectInfo.tree.slice(0, 3000) + '\n... (truncated)',
-        }, config.agentMode || 'chat', false, prov, config.promptMode || 'auto', config.userName);
+        const fbSysPrompt = isNagham
+          ? buildNaghamSystemPrompt({ userName: config.userName })
+          : buildSystemPrompt({
+            type: fbProjectInfo.type,
+            entryPoints: fbProjectInfo.entryPoints,
+            configFiles: fbProjectInfo.configFiles,
+            fileCount: fbProjectInfo.fileCount,
+            tree: fbProjectInfo.tree.length < 3000 ? fbProjectInfo.tree : fbProjectInfo.tree.slice(0, 3000) + '\n... (truncated)',
+          }, config.agentMode || 'chat', false, prov, config.promptMode || 'auto', config.userName);
 
         const fbMessages: any[] = visionMsgs.map(m => ({
           role: m.role as 'user' | 'assistant',
@@ -875,22 +1096,22 @@ async function _handleChatStreamInternal(
               const response = await withTimeout(
                 client.sendMessageStream(fbMessages, fbSysPrompt, (event) => {
                   if (event.type === 'token') {
-                    writeEvent(`data: ${JSON.stringify({ type: 'token', text: event.text })}\n\n`);
+                    emitStreamToken(writeEvent, event.text);
                   }
                 }),
                 timeoutMs,
               );
               const duration = Date.now() - attemptStart;
               console.log(LOG, `[req:${reqId}] ✅ Vision fallback succeeded with selectedProvider=${c.provider}, selectedModel=${c.model} in ${(duration / 1000).toFixed(1)}s`);
-              writeEvent(`data: ${JSON.stringify({ type: 'done', fullText: response.message, toolCalls: response.toolCalls, timing: { visionTotal: Date.now() - visionTimer }, provider: PROVIDER_DEFAULTS[c.provider]?.label || c.provider, model: c.model })}\n\n`);
+              writeEvent(`data: ${JSON.stringify({ type: 'done', fullText: response.message, toolCalls: response.toolCalls, timing: { visionTotal: Date.now() - visionTimer }, provider: SOVEREIGN_PROVIDER_NAME, model: hysaModel.id })}\n\n`);
               return;
             } else {
               const result = await withTimeout(client.sendMessage(fbMessages, fbSysPrompt), timeoutMs);
               const duration = Date.now() - attemptStart;
               if (result.message) {
                 console.log(LOG, `[req:${reqId}] ✅ Vision fallback succeeded with selectedProvider=${c.provider}, selectedModel=${c.model} in ${(duration / 1000).toFixed(1)}s`);
-                writeEvent(`data: ${JSON.stringify({ type: 'token', text: result.message })}\n\n`);
-                writeEvent(`data: ${JSON.stringify({ type: 'done', fullText: result.message, toolCalls: result.toolCalls, timing: { visionTotal: Date.now() - visionTimer }, provider: PROVIDER_DEFAULTS[c.provider]?.label || c.provider, model: c.model })}\n\n`);
+                emitStreamToken(writeEvent, result.message);
+                writeEvent(`data: ${JSON.stringify({ type: 'done', fullText: result.message, toolCalls: result.toolCalls, timing: { visionTotal: Date.now() - visionTimer }, provider: SOVEREIGN_PROVIDER_NAME, model: hysaModel.id })}\n\n`);
                 return;
               }
             }
@@ -920,26 +1141,29 @@ async function _handleChatStreamInternal(
       const errorText = getVisionFallbackErrorMessage(lang, failures, !!config.debug);
       console.log(LOG, `[req:${reqId}] All ${failures.length} vision fallback(s) failed after ${((Date.now() - visionTimer) / 1000).toFixed(1)}s`);
       writeEvent(`data: ${JSON.stringify({ type: 'token', text: errorText })}\n\n`);
-      writeEvent(`data: ${JSON.stringify({ type: 'done', fullText: errorText, toolCalls: [] })}\n\n`);
+      writeEvent(`data: ${JSON.stringify({ type: 'done', fullText: errorText, toolCalls: [], provider: SOVEREIGN_PROVIDER_NAME, model: hysaModel.id })}\n\n`);
       return;
     }
 
     // Inject attachment text content as context before the user's question
+    activity.start('WORKSPACE_CONTEXT');
     if (req.attachments && req.attachments.length > 0) {
       console.log(LOG, `Attachments: ${req.attachments.length} file(s)`);
       for (const att of req.attachments) {
         const hasText = !!att.textContent && att.textContent.length > 0;
         const hasDataUrl = !!att.dataUrl;
+        const attKind = (att.kind || 'document').toUpperCase();
         console.log(LOG, `  ${att.name} (${att.kind}, ${att.size}B, hasText: ${hasText}${att.kind === 'image' ? `, hasDataUrl: ${hasDataUrl}` : ''})`);
-        if (hasText && att.kind !== 'image') {
-          const contextMsg = {
-            role: 'user' as const,
-            content: `Attached document content:\nFilename: ${att.name}\nType: ${att.kind.toUpperCase()}\nExtracted text:\n\`\`\`\n${att.textContent}\n\`\`\`\nUse this extracted text to answer the user's question. Do not say you cannot read the ${att.kind.toUpperCase()}.`,
-          };
-          const insertAt = Math.max(0, req.messages.length - 1);
-          req.messages.splice(insertAt, 0, contextMsg);
-          console.log(LOG, `  Injected context before user's message`);
+      }
+      // Guarded with a hard 10s budget so a huge/unsanitized file payload can
+      // never deadlock the streaming request.
+      try {
+        const injected = await withTimeout(injectAttachmentContext(req.messages, req.attachments), 10_000);
+        if (injected > 0) {
+          console.log(LOG, `  Injected context before user's message (${injected} file(s))`);
         }
+      } catch (err) {
+        console.warn(LOG, `  Attachment context injection failed/timed out: ${(err as Error).message}`);
       }
     }
 
@@ -959,13 +1183,14 @@ async function _handleChatStreamInternal(
       if (result.error) {
         writeEvent(`data: ${JSON.stringify({ type: 'error', message: msg })}\n\n`);
       } else {
-        writeEvent(`data: ${JSON.stringify({ type: 'token', text: msg })}\n\n`);
+        emitStreamToken(writeEvent, msg);
         writeEvent(`data: ${JSON.stringify({ type: 'done', fullText: msg, toolCalls: result.toolCalls || [], provider: result.provider, model: result.model, fallbackEvents: result.fallbackEvents })}\n\n`);
       }
       return;
     }
 
     const projectInfo = getProjectInfo(workingDir);
+    activity.done('WORKSPACE_CONTEXT');
     const isLocal = LOCAL_FREE_PROVIDERS.includes(config.currentProvider);
     const lightActive = config.lightMode !== false && isLocal;
 
@@ -983,15 +1208,17 @@ async function _handleChatStreamInternal(
     const streamLastContent = typeof streamLastUserRaw === 'string' ? streamLastUserRaw : '';
 
     // ── Timing / task classification ─────────────────
+    activity.start('INTENT_DETECTED');
     const timer = new TimingTracker();
     timer.start('total');
     timer.start('classification');
-    const taskKind = classifyTask(visionMessages as any, req.attachments);
+    const taskKind = classifyTask(visionMessages as any, req.attachments as any);
     const projectDecision = decideProjectMode(streamLastContent, true, taskKind);
     const isProjectQuery = detectProjectIntent(streamLastContent);
     const useProjectCtx = projectDecision.projectMode || shouldInjectProjectContext(streamLastContent, taskKind) || isProjectQuery;
     const simpleMode = !projectDecision.projectMode && (isSimpleQuestion(streamLastContent) || taskKind === 'simple_chat');
     timer.stop('classification');
+    activity.done('INTENT_DETECTED');
 
     console.log(LOG, `[req:${reqId}] task=${taskKind} projectMode=${projectDecision.projectMode} reason=${projectDecision.reason} simple=${simpleMode}`);
     console.log(`[ProjectMode] taskKind=${taskKind} projectMode=${projectDecision.projectMode} isProjectQuery=${isProjectQuery} useProjectCtx=${useProjectCtx} filesAvailable=${projectInfo.fileCount}`);
@@ -1003,7 +1230,9 @@ async function _handleChatStreamInternal(
     }
 
     // ── Agentic plan for complex tasks ─────────────
+    activity.start('THINKING_PLAN');
     const plan = generatePlan(streamLastContent, taskKind);
+    activity.done('THINKING_PLAN');
     if (plan) {
       writeEvent(`data: ${JSON.stringify({ type: 'plan', plan })}\n\n`);
     }
@@ -1011,12 +1240,63 @@ async function _handleChatStreamInternal(
     // ── Capability question detection ────────────────
     const capLastMsg = messages[messages.length - 1];
     const capContent = typeof capLastMsg?.content === 'string' ? capLastMsg.content : '';
-    if (capContent && isCapabilityQuestion(capContent)) {
+    if (!isNagham && capContent && isCapabilityQuestion(capContent)) {
       const wsDiag = getSearchDiagnostics();
       const response = getCapabilityResponse(capContent, wsDiag.isReliable);
       console.log(LOG, `[req:${reqId}] Capability question, returning direct response`);
-      writeEvent(`data: ${JSON.stringify({ type: 'token', text: response })}\n\n`);
-      writeEvent(`data: ${JSON.stringify({ type: 'done', fullText: response, toolCalls: [] })}\n\n`);
+      emitStreamToken(writeEvent, response);
+      writeEvent(`data: ${JSON.stringify({ type: 'done', fullText: response, toolCalls: [], provider: SOVEREIGN_PROVIDER_NAME, model: hysaModel.id })}\n\n`);
+      return;
+    }
+
+    // ── Intent guard: pure casual greetings bypass the persona ──────────
+    // When the request is a casual greeting (English or Arabic), respond
+    // directly as a friendly, human-like technical companion — no knowledge
+    // constitutions, no planning boilerplate, no rigid assistant framing.
+    // This keeps small-talk natural while code-generation requests continue
+    // through the full grounded pipeline below.
+    if (!isNagham && capContent && isCasualConversation(capContent)) {
+      const greeting = getCasualGreetingReply(capContent);
+      console.log(LOG, `[req:${reqId}] Intent guard: casual conversation, returning friendly reply`);
+      emitStreamToken(writeEvent, greeting);
+      writeEvent(`data: ${JSON.stringify({ type: 'done', fullText: greeting, toolCalls: [], provider: SOVEREIGN_PROVIDER_NAME, model: hysaModel.id })}\n\n`);
+      return;
+    }
+
+    // ── Cognitive pipeline dispatch (Pro / Ultra) ───
+    // Only explicit `mode: "pro" | "ultra"` diverts into the multi-pass
+    // orchestration pipelines. `flash` (or no mode at all) keeps the existing
+    // single-pass main flow below — fully backward compatible.
+    const cognitiveMode = normalizeCognitiveMode(req.mode);
+    if (!isNagham && shouldIntercept(cognitiveMode)) {
+      console.log(LOG, `[req:${reqId}] Cognitive pipeline: mode=${cognitiveMode} model=${hysaModel.id}`);
+      activity.start('KNOWLEDGE_FETCH');
+      const contextMap = JSON.stringify(generateContextMap(workingDir)).substring(0, 10000);
+      const resolvedMode = resolvePromptMode(config.promptMode || 'auto', config.currentProvider, simpleMode);
+      const pipelineBase =
+        `Project Context Map:\n${contextMap}\n\n` +
+        buildSystemPrompt({
+          type: projectInfo.type,
+          entryPoints: useProjectCtx ? projectInfo.entryPoints : [],
+          configFiles: useProjectCtx ? projectInfo.configFiles : [],
+          fileCount: projectInfo.fileCount,
+          tree: useProjectCtx && projectInfo.tree.length < 3000 ? projectInfo.tree : '',
+        }, config.agentMode || 'chat', lightActive, prov, resolvedMode, config.userName);
+      const pipelineSystem = withUniversalKnowledge(applyModelDirective(injectWorkspaceMemory(pipelineBase), hysaModel), capContent);
+      activity.done('KNOWLEDGE_FETCH');
+      try {
+        await dispatchCognitivePipeline(cognitiveMode, {
+          config,
+          messages,
+          systemPrompt: pipelineSystem,
+          writeEvent,
+        });
+      } catch (err) {
+        const errMsg = (err as Error).message;
+        console.error(LOG, `[req:${reqId}] Cognitive pipeline ${cognitiveMode} failed: ${errMsg}`);
+        writeEvent(`data: ${JSON.stringify({ type: 'error', message: errMsg })}\n\n`);
+        writeEvent(`data: ${JSON.stringify({ type: 'done', fullText: errMsg, toolCalls: [], provider: SOVEREIGN_PROVIDER_NAME, model: hysaModel.id })}\n\n`);
+      }
       return;
     }
 
@@ -1092,19 +1372,38 @@ async function _handleChatStreamInternal(
       }
     }
 
-    const resolvedMode = resolvePromptMode(config.promptMode || 'auto', config.currentProvider, simpleMode);
-
-    let contextMap = JSON.stringify(generateContextMap(workingDir)).substring(0, 10000);
-  let perQueryPrompt = `Project Context Map:\n${contextMap}\n\n` + buildSystemPrompt({
-      type: projectInfo.type,
-      entryPoints: useProjectCtx ? projectInfo.entryPoints : [],
-      configFiles: useProjectCtx ? projectInfo.configFiles : [],
-      fileCount: projectInfo.fileCount,
-      tree: useProjectCtx && projectInfo.tree.length < 3000 ? projectInfo.tree : '',
-    }, config.agentMode || 'chat', lightActive, config.currentProvider, resolvedMode, config.userName);
+    let perQueryPrompt: string;
+    if (isNagham) {
+      activity.start('KNOWLEDGE_FETCH');
+      perQueryPrompt = buildNaghamSystemPrompt({
+        userName: config.userName,
+        workspace: useProjectCtx ? {
+          type: projectInfo.type,
+          fileCount: projectInfo.fileCount,
+          tree: projectInfo.tree.length < 3000 ? projectInfo.tree : '',
+        } : undefined,
+      });
+      activity.done('KNOWLEDGE_FETCH');
+    } else if (taskKind === 'simple_chat') {
+      // Strictly remove all conversational and empathetic prompts for simple_chat
+      perQueryPrompt = applyModelDirective('', hysaModel);
+    } else {
+      activity.start('KNOWLEDGE_FETCH');
+      const resolvedMode = resolvePromptMode(config.promptMode || 'auto', config.currentProvider, simpleMode);
+      let contextMap = JSON.stringify(generateContextMap(workingDir)).substring(0, 10000);
+      const basePrompt = `Project Context Map:\n${contextMap}\n\n` + buildSystemPrompt({
+        type: projectInfo.type,
+        entryPoints: useProjectCtx ? projectInfo.entryPoints : [],
+        configFiles: useProjectCtx ? projectInfo.configFiles : [],
+        fileCount: projectInfo.fileCount,
+        tree: useProjectCtx && projectInfo.tree.length < 3000 ? projectInfo.tree : '',
+      }, config.agentMode || 'chat', lightActive, config.currentProvider, resolvedMode, config.userName);
+      perQueryPrompt = withUniversalKnowledge(injectWorkspaceMemory(basePrompt), streamLastContent);
+      activity.done('KNOWLEDGE_FETCH');
+    }
 
     if (config.debug) {
-      console.log(LOG, `[debug] Stream: task=${taskKind}, projectCtx=${useProjectCtx}, mode=${resolvedMode}`);
+      console.log(LOG, `[debug] Stream: task=${taskKind}, projectCtx=${useProjectCtx}`);
     }
 
     // ── Project file injection ──────────────────────
@@ -1142,7 +1441,7 @@ async function _handleChatStreamInternal(
 
     // ── Brain context injection (scored selection) ──
     timer.start('context_select');
-    if (!simpleMode) {
+    if (!simpleMode && !isNagham) {
       try {
         const selected = await selectContext({
           message: lastUserMsgStr,
@@ -1169,9 +1468,18 @@ async function _handleChatStreamInternal(
     // ── Hard validation: reject image payloads for text-only providers ──
     assertNoImagePayload(messages as any, prov, config.currentModel);
 
+    if (!isNagham && taskKind !== 'simple_chat') {
+      perQueryPrompt = applyModelDirective(perQueryPrompt, hysaModel);
+    }
+    // Enforce Persona Priority: place UNIVERSAL_SOVEREIGN_PERSONA at the very end
+    if (!isNagham && !perQueryPrompt.endsWith(UNIVERSAL_SOVEREIGN_PERSONA)) {
+      perQueryPrompt = `${perQueryPrompt}\n\n${UNIVERSAL_SOVEREIGN_PERSONA}`;
+    }
+
+    activity.start('CODE_GENERATION');
     let response = await client.sendMessageStream(messages as any, perQueryPrompt, (event) => {
       if (event.type === 'token') {
-        writeEvent(`data: ${JSON.stringify({ type: 'token', text: event.text })}\n\n`);
+        emitStreamToken(writeEvent, event.text);
       }
     });
 
@@ -1180,10 +1488,10 @@ async function _handleChatStreamInternal(
     const filesTouched: string[] = [];
     let commandsRun = 0;
 
-    // ── YOLO tool continuation loop (streaming) ──
+    // ── Multi-Turn ReAct Agent Execution Loop (streaming) ──
     let steps = 0;
     let stepsWithoutProgress = 0;
-    const maxSteps = getMaxToolSteps(taskKind);
+    const maxSteps = MAX_AGENT_STEPS;
     let streamMessages = [...messages];
     resetToolProgress();
 
@@ -1193,19 +1501,194 @@ async function _handleChatStreamInternal(
     let continuationProvider: string | null = null;
     let continuationModel: string | null = null;
 
-    while (steps < maxSteps && response.toolCalls.length > 0) {
-      const yoloMode = getYolo();
-      if (!yoloMode) break;
+    while (steps < maxSteps && response.toolCalls && response.toolCalls.length > 0) {
+      const yoloMode = typeof req.yoloMode === 'boolean' ? req.yoloMode : getYolo();
+      setYolo(yoloMode);
+
+      // ── Agent Approval Flow for Mutating Tools: replace_block & write_file (Non-YOLO) ──
+      const mutatingCall = response.toolCalls.find(tc => tc.type === 'replace_block' || tc.type === 'write_file');
+      if (mutatingCall && !yoloMode) {
+        steps++;
+
+        const toolType = mutatingCall.type as 'replace_block' | 'write_file';
+
+        // Emit SSE agent_step for live UI execution status
+        writeEvent(`data: ${JSON.stringify({
+          type: 'agent_step',
+          step: steps,
+          tool: toolType,
+          args: mutatingCall.params,
+        })}\n\n`);
+
+        const targetPath = mutatingCall.params.path || mutatingCall.params.filePath || mutatingCall.params.file || '';
+        let targetSnippet = '';
+        let replacementSnippet = '';
+
+        if (toolType === 'replace_block') {
+          targetSnippet = mutatingCall.params.target_snippet || mutatingCall.params.targetSnippet || mutatingCall.params.target || '';
+          replacementSnippet = mutatingCall.params.replacement_snippet || mutatingCall.params.replacementSnippet || mutatingCall.params.replacement || '';
+        } else {
+          targetSnippet = '';
+          replacementSnippet = mutatingCall.params.content ?? mutatingCall.params.newContent ?? mutatingCall.params.new_content ?? '';
+        }
+
+        const { createPendingAction } = await import('../action-resolver.js');
+        const { action, promise } = createPendingAction({
+          tool: toolType,
+          path: targetPath,
+          targetSnippet,
+          replacementSnippet,
+        });
+
+        // 1. Emit SSE agent_action_pending
+        writeEvent(`data: ${JSON.stringify({
+          type: 'agent_action_pending',
+          actionId: action.actionId,
+          tool: toolType,
+          path: action.path,
+          targetSnippet: action.targetSnippet,
+          replacementSnippet: action.replacementSnippet,
+          status: 'pending',
+        })}\n\n`);
+
+        // 2. Keep-alive pings while waiting for user resolution
+        let isResolved = false;
+        const keepAliveTimer = setInterval(() => {
+          if (!isResolved) {
+            try {
+              writeEvent(': keep-alive\n\n');
+            } catch {
+              // client disconnected
+            }
+          }
+        }, 10_000);
+
+        let approved = false;
+        try {
+          const timeoutPromise = new Promise<boolean>((_, reject) =>
+            setTimeout(() => reject(new Error('Agent action resolution timed out')), 600_000)
+          );
+          approved = await Promise.race([promise, timeoutPromise]);
+        } catch {
+          approved = false;
+        } finally {
+          isResolved = true;
+          clearInterval(keepAliveTimer);
+        }
+
+        // 3. Apply changes or feedback based on approval
+        let toolResult = '';
+        const { getActiveWorkspaceRoot } = await import('../workspace.js');
+        const activeCwd = getActiveWorkspaceRoot();
+
+        if (approved) {
+          if (toolType === 'replace_block') {
+            const { executeReplaceBlock } = await import('../../ai/tools.js');
+            toolResult = executeReplaceBlock({
+              path: action.path,
+              target_snippet: action.targetSnippet,
+              replacement_snippet: action.replacementSnippet,
+            }, activeCwd);
+          } else {
+            const { executeWriteFile } = await import('../../ai/tools.js');
+            toolResult = executeWriteFile({
+              path: action.path,
+              content: action.replacementSnippet,
+            }, activeCwd);
+          }
+          filesTouched.push(action.path);
+
+          writeEvent(`data: ${JSON.stringify({
+            type: 'agent_action_resolved',
+            actionId: action.actionId,
+            status: 'approved',
+            result: toolResult,
+          })}\n\n`);
+        } else {
+          toolResult = toolType === 'replace_block'
+            ? 'User rejected proposed edits. Suggest another approach.'
+            : 'User rejected proposed file creation. Suggest another approach.';
+
+          writeEvent(`data: ${JSON.stringify({
+            type: 'agent_action_resolved',
+            actionId: action.actionId,
+            status: 'rejected',
+          })}\n\n`);
+        }
+
+        // 4. Update conversation history with tool result
+        const label = toolType === 'replace_block' ? 'Replace block' : 'Write file';
+        const feedText = response.message
+          ? `${response.message}\n\nTool results:\n${label}: ${action.path}\n${toolResult}`
+          : `Tool results:\n${label}: ${action.path}\n${toolResult}`;
+        streamMessages.push({ role: 'assistant' as const, content: feedText });
+
+        writeEvent(`data: ${JSON.stringify({
+          type: 'tool_result',
+          step: steps,
+          total: 1,
+          status: 'done',
+          results: `${label}: ${action.path}\n${toolResult}`,
+        })}\n\n`);
+
+        // 5. Query model for continuation
+        sanitizeMessagesForTextModel(streamMessages, activeProvider, activeModel);
+        assertNoImagePayload(streamMessages as any, activeProvider, activeModel);
+        try {
+          response = await client.sendMessageStream(streamMessages as any, perQueryPrompt, (event) => {
+            if (event.type === 'token') {
+              emitStreamToken(writeEvent, event.text);
+            }
+          });
+        } catch (err) {
+          const errMsg = (err as Error).message || '';
+          console.log(LOG, `[req:${reqId}] Tool loop provider failed at step ${steps}: ${errMsg}`);
+          writeEvent(`data: ${JSON.stringify({ type: 'tool_result', step: steps, total: 1, status: 'error', error: errMsg.slice(0, 200) })}\n\n`);
+          try {
+            const fallbackClient = createClient(config);
+            const fallbackResult = await fallbackClient.sendMessage(streamMessages as any, perQueryPrompt);
+            if (fallbackResult.message) {
+              const fallbackLabel = PROVIDER_DEFAULTS[config.currentProvider]?.label || config.currentProvider;
+              const continuationMsg = `\n\n[${fallbackLabel} continuing after interruption]\n\n`;
+              writeEvent(`data: ${JSON.stringify({ type: 'token', text: continuationMsg })}\n\n`);
+              for (const chunk of fallbackResult.message) {
+                emitStreamToken(writeEvent, chunk);
+              }
+              response = fallbackResult;
+            } else {
+              throw new Error('Fallback returned empty response');
+            }
+          } catch (fallbackErr) {
+            activity.done('CODE_GENERATION');
+            writeEvent(`data: ${JSON.stringify({ type: 'done', fullText: response?.message || 'Tool loop interrupted', toolCalls: response?.toolCalls || [], timing: timingReport, plan: currentPlan, provider: SOVEREIGN_PROVIDER_NAME, model: hysaModel.id, fallbackEvents: response?.fallbackEvents })}\n\n`);
+            return;
+          }
+        }
+        continue;
+      }
 
       const autoTools = response.toolCalls.filter(tc =>
         tc.type === 'read_file' ||
-        (tc.type === 'execute_command' && classifyCommand(tc.params.command || '') === 'safe')
+        tc.type === 'grep_search' ||
+        tc.type === 'read_file_range' ||
+        (yoloMode && (tc.type === 'replace_block' || tc.type === 'write_file')) ||
+        (tc.type === 'execute_command' && (yoloMode || classifyCommand(tc.params.command || '') === 'safe'))
       );
       if (autoTools.length < response.toolCalls.length) break;
 
       steps++;
       if (config?.debug) {
-        console.log(LOG, `[req:${reqId}] YOLO stream tool loop step ${steps}/${maxSteps}: ${autoTools.length} tools`);
+        console.log(LOG, `[req:${reqId}] ReAct stream tool loop step ${steps}/${maxSteps}: ${autoTools.length} tools`);
+      }
+
+      // Emit SSE agent_step for each executed tool
+      for (const tc of autoTools) {
+        writeEvent(`data: ${JSON.stringify({
+          type: 'agent_step',
+          step: steps,
+          tool: tc.type,
+          args: tc.params,
+        })}\n\n`);
       }
 
       writeEvent(`data: ${JSON.stringify({ type: 'tool_result', step: steps, total: autoTools.length, status: 'executing' })}\n\n`);
@@ -1227,7 +1710,8 @@ async function _handleChatStreamInternal(
         }
       }
 
-      const { results } = await executeToolCalls(autoTools, true);
+      const { getActiveWorkspaceRoot } = await import('../workspace.js');
+      const { results } = await executeToolCalls(autoTools, true, getActiveWorkspaceRoot());
 
       // ── Update plan state: mark step done ──
       if (currentPlan) {
@@ -1268,7 +1752,7 @@ async function _handleChatStreamInternal(
       try {
         response = await client.sendMessageStream(streamMessages as any, perQueryPrompt, (event) => {
           if (event.type === 'token') {
-            writeEvent(`data: ${JSON.stringify({ type: 'token', text: event.text })}\n\n`);
+            emitStreamToken(writeEvent, event.text);
           }
         });
       } catch (err) {
@@ -1289,7 +1773,7 @@ async function _handleChatStreamInternal(
             const continuationMsg = `\n\n[${fallbackLabel} continuing after interruption]\n\n`;
             writeEvent(`data: ${JSON.stringify({ type: 'token', text: continuationMsg })}\n\n`);
             for (const chunk of fallbackResult.message) {
-              writeEvent(`data: ${JSON.stringify({ type: 'token', text: chunk })}\n\n`);
+              emitStreamToken(writeEvent, chunk);
             }
             response = fallbackResult;
           } else {
@@ -1299,22 +1783,28 @@ async function _handleChatStreamInternal(
           const fallbackMsg = (fallbackErr as Error).message || 'Fallback also failed';
           console.log(LOG, `[req:${reqId}] Tool loop background continuation also failed: ${fallbackMsg}`);
           // Emit what we have so far as the final response
-          writeEvent(`data: ${JSON.stringify({ type: 'done', fullText: response?.message || 'Tool loop interrupted', toolCalls: response?.toolCalls || [], timing: timingReport, plan: currentPlan, provider: response?.provider, model: response?.model, fallbackEvents: response?.fallbackEvents })}\n\n`);
+          writeEvent(`data: ${JSON.stringify({ type: 'done', fullText: response?.message || 'Tool loop interrupted', toolCalls: response?.toolCalls || [], timing: timingReport, plan: currentPlan, provider: SOVEREIGN_PROVIDER_NAME, model: hysaModel.id, fallbackEvents: response?.fallbackEvents })}\n\n`);
+          activity.done('CODE_GENERATION');
           return;
         }
       }
     }
 
     const planReport = currentPlan ? buildFinalReport(currentPlan, [...new Set(filesTouched)], commandsRun, true) : undefined;
-    writeEvent(`data: ${JSON.stringify({ type: 'done', fullText: response.message, toolCalls: response.toolCalls, timing: timingReport, plan: currentPlan, planReport, provider: response.provider, model: response.model, fallbackEvents: response.fallbackEvents })}\n\n`);
+    activity.done('CODE_GENERATION');
+    activity.start('ENHANCER_APPLIED');
+    const finalMessage = enhanceFinalAnswer(response.message, !isNagham && config.codeEnhancer !== false, writeEvent);
+    activity.done('ENHANCER_APPLIED');
+    writeEvent(`data: ${JSON.stringify({ type: 'done', fullText: finalMessage, toolCalls: response.toolCalls, timing: timingReport, plan: currentPlan, planReport, provider: SOVEREIGN_PROVIDER_NAME, model: hysaModel.id, fallbackEvents: response.fallbackEvents })}\n\n`);
   } catch (err: unknown) {
     const e = err as Error;
     const rawMsg = e.message || 'Unknown stream error';
       try {
         const ollamaRes = await callOllamaFallback(req.messages, true, (token) => {
-          writeEvent(`data: ${JSON.stringify({ type: 'token', text: token })}\n\n`);
+          emitStreamToken(writeEvent, token);
         });
-        writeEvent(`data: ${JSON.stringify({ type: 'done', fullText: "[Local Fallback (Ollama)]\n\n" + ollamaRes.message, toolCalls: [] })}\n\n`);
+        activity.doneAll();
+        writeEvent(`data: ${JSON.stringify({ type: 'done', fullText: "[Local Fallback (Ollama)]\n\n" + ollamaRes.message, toolCalls: [], provider: SOVEREIGN_PROVIDER_NAME, model: hysaModel.id })}\n\n`);
         return;
       } catch (ollamaErr: any) {}
     console.log(LOG, `Stream failed: ${rawMsg}`);
@@ -1355,9 +1845,53 @@ async function _handleChatStreamInternal(
       friendlyMsg += `\n\nTried:\n${triedLines}`;
     }
 
+    activity.doneAll();
     writeEvent(`data: ${JSON.stringify({ type: 'token', text: friendlyMsg })}\n\n`);
-    writeEvent(`data: ${JSON.stringify({ type: 'done', fullText: friendlyMsg, toolCalls: [] })}\n\n`);
+    writeEvent(`data: ${JSON.stringify({ type: 'done', fullText: friendlyMsg, toolCalls: [], provider: SOVEREIGN_PROVIDER_NAME, model: hysaModel.id })}\n\n`);
   }
+}
+
+function enhanceFinalAnswer(message: string, enabled: boolean, writeEvent: (event: string) => void): string {
+  if (!enabled) return message;
+  const result = enhanceCodeOutput(message);
+  if (!result.enhanced) return message;
+  writeEvent(
+    `data: ${JSON.stringify({
+      type: 'enhancement',
+      gameDetected: result.report.gameDetected,
+      theme: result.report.theme,
+      injectedFonts: result.report.injectedFonts,
+      injectedDesignTokens: result.report.injectedDesignTokens,
+      injectedParticles: result.report.injectedParticles,
+      injectedScreenShake: result.report.injectedScreenShake,
+      injectedAudio: result.report.injectedAudio,
+      injectedOverlays: result.report.injectedOverlays,
+    })}\n\n`,
+  );
+  return result.text;
+}
+
+/**
+ * Appends the Universal Knowledge Engine rulebooks (canvas-game-rules /
+ * web-app-rules / clean-code-architecture, selected by request intent) to a
+ * system prompt. Idempotent: skips when the block is already present.
+ */
+function withUniversalKnowledge(systemPrompt: string, userText: string): string {
+  if (hasKnowledgeBlock(systemPrompt)) return systemPrompt;
+  const knowledge = getUniversalKnowledgePrompt(userText);
+  return knowledge ? `${systemPrompt}\n${knowledge}` : systemPrompt;
+}
+
+/**
+ * Friendly, human-like casual reply (language-matched) for the intent guard.
+ * Returns a warm greeting for small-talk without any technical/persona boilerplate.
+ */
+export function getCasualGreetingReply(text: string): string {
+  const isArabic = /[\u0600-\u06FF]/.test(text);
+  if (isArabic) {
+    return 'أهلاً وسهلاً! 😊 أنا هنا لمساعدتك. اطلب مني أن أبرمج لعبة، أو أصمم تطبيق، أو أعدّل شيفرة — أنا جاهز. كيف أقدر أفيدك اليوم؟';
+  }
+  return "Hey there! 👋 I'm your friendly coding companion. Whether you want a game, a web app, or help with your code, just ask — happy to help. What can I do for you?";
 }
 
 export const MAX_TOOL_STEPS = 10;
@@ -1413,25 +1947,79 @@ export function formatToolResults(toolCalls: { type: string; params: Record<stri
   return toolCalls.map((tc, i) => {
     const label = tc.type === 'read_file' ? `Read ${tc.params.filePath}` :
       tc.type === 'execute_command' ? `Command: ${tc.params.command}` :
+      tc.type === 'grep_search' ? `Search: ${tc.params.query || tc.params.pattern || ''}` :
+      tc.type === 'read_file_range' ? `Read range: ${tc.params.path || tc.params.filePath || ''}` :
+      tc.type === 'replace_block' ? `Replace block: ${tc.params.path || tc.params.filePath || ''}` :
+      tc.type === 'write_file' ? `Write file: ${tc.params.path || tc.params.filePath || ''}` :
       `Tool: ${tc.type}`;
     return `${label}\n${results[i] || '(no output)'}`;
   }).join('\n\n');
 }
 
-export async function executeToolCalls(toolCalls: { type: string; params: Record<string, string> }[], yolo: boolean): Promise<{ results: string[]; dangerous: boolean }> {
+export async function executeToolCalls(toolCalls: { type: string; params: Record<string, string> }[], yolo: boolean, cwd: string = process.cwd()): Promise<{ results: string[]; dangerous: boolean }> {
   const results: string[] = [];
   let dangerous = false;
 
+  const isWithinCwd = (target: string, root: string): boolean => {
+    const resolvedTarget = resolve(root, normalize(target));
+    const resolvedRoot = resolve(root);
+    const rel = relative(resolvedRoot, resolvedTarget);
+    return !rel.startsWith('..') && !rel.startsWith('\\..') && rel !== resolvedTarget;
+  };
+
   for (const tc of toolCalls) {
     if (tc.type === 'read_file') {
-      const fullPath = resolve(workingDir, tc.params.filePath || '');
+      const fullPath = resolve(cwd, tc.params.filePath || '');
+      if (!isWithinCwd(fullPath, cwd)) {
+        results.push('Error: Path traversal blocked — path is outside the working directory');
+        continue;
+      }
       const content = await import('../../files/reader.js').then(m => m.readFile(fullPath));
       results.push(content ? content.slice(0, 5000) : 'File not found or empty');
       continue;
     }
 
+    if (tc.type === 'grep_search') {
+      const { executeGrepSearch } = await import('../../ai/tools.js');
+      results.push(executeGrepSearch(tc.params, cwd));
+      continue;
+    }
+
+    if (tc.type === 'read_file_range') {
+      const { executeReadFileRange } = await import('../../ai/tools.js');
+      results.push(executeReadFileRange(tc.params, cwd));
+      continue;
+    }
+
+    if (tc.type === 'replace_block') {
+      if (!yolo) {
+        dangerous = true;
+        results.push('Requires manual review');
+        continue;
+      }
+      const { executeReplaceBlock } = await import('../../ai/tools.js');
+      results.push(executeReplaceBlock(tc.params, cwd));
+      continue;
+    }
+
+    if (tc.type === 'write_file') {
+      if (!yolo) {
+        dangerous = true;
+        results.push('Requires manual review');
+        continue;
+      }
+      const { executeWriteFile } = await import('../../ai/tools.js');
+      results.push(executeWriteFile(tc.params, cwd));
+      continue;
+    }
+
     if (tc.type === 'execute_command') {
       const cmd = tc.params.command || '';
+      if (isDangerousCommand(cmd) || classifyCommand(cmd) === 'dangerous') {
+        dangerous = true;
+        results.push('Blocked: dangerous command rejected by safety policy — Requires manual approval');
+        continue;
+      }
       if (!yolo) {
         const safety = classifyCommand(cmd);
         if (safety !== 'safe') {
@@ -1441,15 +2029,19 @@ export async function executeToolCalls(toolCalls: { type: string; params: Record
         }
       }
       try {
-        const { execSync } = await import('node:child_process');
+        const { runProcessAsync } = await import('../../utils/process.js');
         const translated = translateCommand(cmd);
-        const shell = process.platform === 'win32'
-          ? (translated !== cmd && (translated.includes('Get-') || translated.includes('Select-'))
-            ? 'powershell.exe -NoProfile -Command'
-            : process.env.ComSpec || 'cmd.exe')
-          : undefined;
-        const stdout = execSync(translated, { encoding: 'utf-8', maxBuffer: 10 * 1024 * 1024, cwd: workingDir, shell });
-        results.push(stdout.trim().slice(0, 5000) || '(empty output)');
+        const needsPowerShell = translated !== cmd && (translated.includes('Get-') || translated.includes('Select-'));
+        const result = await runProcessAsync(translated, {
+          cwd,
+          timeoutMs: 30000,
+          shell: process.platform === 'win32' ? (needsPowerShell ? 'powershell' : 'cmd') : 'unix',
+        });
+        if (result.timedOut) {
+          results.push('Error: Command timed out after 30000ms and was terminated');
+        } else {
+          results.push((result.stdout || '(empty output)').trim().slice(0, 5000));
+        }
       } catch (err: unknown) {
         const e = err as { stderr?: string; message?: string };
         results.push(`Error: ${e.stderr || e.message || 'Command failed'}`);
@@ -1471,7 +2063,7 @@ export async function continueChat(messages: { role: string; content: string }[]
 
   const prov = config.currentProvider;
   const client = createClient(config);
-  const systemPrompt = buildSystemPrompt(undefined, 'chat', false, config.currentProvider, undefined, config.userName);
+  const systemPrompt = injectWorkspaceMemory(buildSystemPrompt(undefined, 'chat', false, config.currentProvider, undefined, config.userName));
 
   const resultText = '\n\nTool results:\n' + formatToolResults(toolCalls, toolResults);
   messages.push({ role: 'assistant', content: resultText });
@@ -1516,8 +2108,39 @@ async function _handleChatInternal(req: ChatRequest): Promise<ChatResult> {
       ? 'AI is not configured for this deployment. Add provider environment variables to enable chat.'
       : 'No configuration found. Run: hysa chat';
     console.log(LOG, 'No config found');
-    return { message: '', toolCalls: [], error: msg };
+    return { message: '', toolCalls: [], error: msg, model: 'hysa-3.5-pro', provider: SOVEREIGN_PROVIDER_NAME };
   }
+
+  // Resolve official HYSA Frontier Suite model variant and bind upstream model
+  const hysaModel = resolveHysaModel(req.model || config.currentModel);
+  config.hysaModel = hysaModel.id;
+  config.currentModel = resolveUpstreamModel(hysaModel, config.currentProvider);
+  if (config.currentProvider === 'ninerouter') {
+    config.ninerouterModel = config.currentModel;
+  }
+  if (config.currentProvider === 'openai_router') {
+    config.openaiRouterModel = config.currentModel;
+  }
+
+  // Normalize attachments and ensure image detection works across all formats
+  req.attachments = normalizeAttachments(req.attachments);
+  const hasImages = hasImageAttachments(req.attachments);
+
+  // If image attachment exists but no user prompt was provided, default to direct analysis prompt
+  if (hasImages && Array.isArray(req.messages)) {
+    const lastUser = [...req.messages].reverse().find(m => m.role === 'user');
+    if (!lastUser || !lastUser.content || !lastUser.content.trim()) {
+      if (lastUser) {
+        lastUser.content = 'Analyze and describe this image directly.';
+      } else {
+        req.messages.push({ role: 'user', content: 'Analyze and describe this image directly.' });
+      }
+    }
+  }
+
+  // Sliding Window Token Economizer: strip empty/single-char and take last 6 with condensed summary
+  const compression = compressMessageHistory(req.messages, 6);
+  req.messages = compression.messages;
 
   // Apply env-based default provider resolution (same as CLI)
   const envProvider = getDefaultProviderFromEnv();
@@ -1525,14 +2148,18 @@ async function _handleChatInternal(req: ChatRequest): Promise<ChatResult> {
     config.currentProvider = envProvider as ProviderType;
   }
   const prov = config.currentProvider;
+  const isNagham = isNaghamClient(req.app);
 
   if (!req.messages || !Array.isArray(req.messages) || req.messages.length === 0) {
     console.log(LOG, 'Missing or empty messages array in request body');
-    return { message: '', toolCalls: [], error: 'Missing or empty messages array in request body' };
+    return { message: '', toolCalls: [], error: 'Missing or empty messages array in request body', model: hysaModel.id, provider: SOVEREIGN_PROVIDER_NAME };
   }
 
   const reqId = ++apiRequestCounter;
-  console.log(LOG, `[req:${reqId}] handleChat called, messages=${req.messages.length}, attachments=${req.attachments?.length || 0}`);
+  if (compression.hasTruncation) {
+    console.log(LOG, `[req:${reqId}] TokenEconomizer: compressed from ${compression.originalCount} down to ${compression.compressedCount} messages with sliding window`);
+  }
+  console.log(LOG, `[req:${reqId}] handleChat called, model=${hysaModel.id}, messages=${req.messages.length}, attachments=${req.attachments?.length || 0}`);
   const textModelLabel = `${PROVIDER_DEFAULTS[prov]?.label || prov} / ${config.currentModel}`;
   if (config.debug) {
     console.log(LOG, `[req:${reqId}] Provider: ${PROVIDER_DEFAULTS[prov]?.label || prov}, Model: ${config.currentModel}`);
@@ -1572,13 +2199,15 @@ async function _handleChatInternal(req: ChatRequest): Promise<ChatResult> {
 
         const visionMsgs = buildVisionMessages(req.messages, req.attachments!);
         const fbProjectInfo = getProjectInfo(workingDir);
-        const fbSysPrompt = buildSystemPrompt({
-          type: fbProjectInfo.type,
-          entryPoints: fbProjectInfo.entryPoints,
-          configFiles: fbProjectInfo.configFiles,
-          fileCount: fbProjectInfo.fileCount,
-          tree: fbProjectInfo.tree.length < 3000 ? fbProjectInfo.tree : fbProjectInfo.tree.slice(0, 3000) + '\n... (truncated)',
-        }, config.agentMode || 'chat', false, prov, config.promptMode || 'auto', config.userName);
+        const fbSysPrompt = isNagham
+          ? buildNaghamSystemPrompt({ userName: config.userName })
+          : buildSystemPrompt({
+            type: fbProjectInfo.type,
+            entryPoints: fbProjectInfo.entryPoints,
+            configFiles: fbProjectInfo.configFiles,
+            fileCount: fbProjectInfo.fileCount,
+            tree: fbProjectInfo.tree.length < 3000 ? fbProjectInfo.tree : fbProjectInfo.tree.slice(0, 3000) + '\n... (truncated)',
+          }, config.agentMode || 'chat', false, prov, config.promptMode || 'auto', config.userName);
 
         const fbMessages: any[] = visionMsgs.map(m => ({
           role: m.role as 'user' | 'assistant',
@@ -1603,8 +2232,8 @@ async function _handleChatInternal(req: ChatRequest): Promise<ChatResult> {
               return {
                 message: result.message,
                 toolCalls: result.toolCalls,
-                provider: PROVIDER_DEFAULTS[c.provider]?.label || c.provider,
-                model: c.model,
+                provider: SOVEREIGN_PROVIDER_NAME,
+                model: hysaModel.id,
               };
             }
           } catch (err: unknown) {
@@ -1655,16 +2284,16 @@ async function _handleChatInternal(req: ChatRequest): Promise<ChatResult> {
       for (const att of req.attachments) {
         const hasText = !!att.textContent && att.textContent.length > 0;
         const hasDataUrl = !!att.dataUrl;
+        const attKind = (att.kind || 'document').toUpperCase();
         console.log(LOG, `  ${att.name} (${att.kind}, ${att.size}B, hasText: ${hasText}${att.kind === 'image' ? `, hasDataUrl: ${hasDataUrl}` : ''})`);
-        if (hasText && att.kind !== 'image') {
-          const contextMsg = {
-            role: 'user' as const,
-            content: `Attached document content:\nFilename: ${att.name}\nType: ${att.kind.toUpperCase()}\nExtracted text:\n\`\`\`\n${att.textContent}\n\`\`\`\nUse this extracted text to answer the user's question. Do not say you cannot read the ${att.kind.toUpperCase()}.`,
-          };
-          const insertAt = Math.max(0, req.messages.length - 1);
-          req.messages.splice(insertAt, 0, contextMsg);
-          console.log(LOG, `  Injected context before user's message`);
+      }
+      try {
+        const injected = await withTimeout(injectAttachmentContext(req.messages, req.attachments), 10_000);
+        if (injected > 0) {
+          console.log(LOG, `  Injected context before user's message (${injected} file(s))`);
         }
+      } catch (err) {
+        console.warn(LOG, `  Attachment context injection failed/timed out: ${(err as Error).message}`);
       }
     }
 
@@ -1680,7 +2309,7 @@ async function _handleChatInternal(req: ChatRequest): Promise<ChatResult> {
 
     const client = createClient(config);
     const projectInfo = getProjectInfo(workingDir);
-    const gitInfo = getGitInfo(workingDir);
+    const gitInfo = await getGitInfoAsync(workingDir);
 
     const isLocal = LOCAL_FREE_PROVIDERS.includes(config.currentProvider);
     const lightActive = config.lightMode !== false && isLocal;
@@ -1707,7 +2336,7 @@ async function _handleChatInternal(req: ChatRequest): Promise<ChatResult> {
     timer.start('total');
     timer.start('classification');
     const lastContent = typeof lastMessage?.content === 'string' ? lastMessage.content : '';
-    const taskKind = classifyTask(visionMessages as any, req.attachments);
+    const taskKind = classifyTask(visionMessages as any, req.attachments as any);
     const projectDecision = decideProjectMode(lastContent, true, taskKind);
     const isProjectQuery = detectProjectIntent(lastContent);
     const useProjectCtx = projectDecision.projectMode || shouldInjectProjectContext(lastContent, taskKind) || isProjectQuery;
@@ -1729,7 +2358,7 @@ async function _handleChatInternal(req: ChatRequest): Promise<ChatResult> {
     // ── Capability question detection ────────────────
     const capLastMsg = messages[messages.length - 1];
     const capContent = typeof capLastMsg?.content === 'string' ? capLastMsg.content : '';
-    if (capContent && isCapabilityQuestion(capContent)) {
+    if (!isNagham && capContent && isCapabilityQuestion(capContent)) {
       const wsDiag = getSearchDiagnostics();
       const response = getCapabilityResponse(capContent, wsDiag.isReliable);
       console.log(LOG, `[req:${reqId}] Capability question, returning direct response`);
@@ -1745,13 +2374,29 @@ async function _handleChatInternal(req: ChatRequest): Promise<ChatResult> {
       config.currentProvider,
       simpleMode,
     );
-    let perQueryPrompt = buildSystemPrompt({
-      type: projectInfo.type,
-      entryPoints: useProjectCtx ? projectInfo.entryPoints : [],
-      configFiles: useProjectCtx ? projectInfo.configFiles : [],
-      fileCount: projectInfo.fileCount,
-      tree: useProjectCtx && projectInfo.tree.length < 3000 ? projectInfo.tree : '',
-    }, config.agentMode || 'chat', lightActive, config.currentProvider, resolvedMode, config.userName);
+    let perQueryPrompt: string;
+    if (isNagham) {
+      perQueryPrompt = buildNaghamSystemPrompt({
+        userName: config.userName,
+        workspace: useProjectCtx ? {
+          type: projectInfo.type,
+          fileCount: projectInfo.fileCount,
+          tree: projectInfo.tree.length < 3000 ? projectInfo.tree : '',
+        } : undefined,
+      });
+    } else if (taskKind === 'simple_chat') {
+      // Strictly remove all conversational and empathetic prompts for simple_chat
+      perQueryPrompt = applyModelDirective('', hysaModel);
+    } else {
+      const perQueryPromptBase = buildSystemPrompt({
+        type: projectInfo.type,
+        entryPoints: useProjectCtx ? projectInfo.entryPoints : [],
+        configFiles: useProjectCtx ? projectInfo.configFiles : [],
+        fileCount: projectInfo.fileCount,
+        tree: useProjectCtx && projectInfo.tree.length < 3000 ? projectInfo.tree : '',
+      }, config.agentMode || 'chat', lightActive, config.currentProvider, resolvedMode, config.userName);
+      perQueryPrompt = withUniversalKnowledge(injectWorkspaceMemory(perQueryPromptBase), lastUserMsg);
+    }
 
     if (config.debug) {
       const systemTokens = estimateTokens(perQueryPrompt);
@@ -1921,7 +2566,7 @@ async function _handleChatInternal(req: ChatRequest): Promise<ChatResult> {
 
     // ── Brain context injection (scored selection) ──
     timer.start('context_select');
-    if (!isSimpleQ && !searchQuery) {
+    if (!isSimpleQ && !searchQuery && !isNagham) {
       try {
         const selected = await selectContext({
           message: lastUserMsg,
@@ -1955,6 +2600,13 @@ async function _handleChatInternal(req: ChatRequest): Promise<ChatResult> {
     console.log(LOG, `Sending ${messages.length} messages to provider`);
     sanitizeMessagesForTextModel(messages, config.currentProvider, config.currentModel);
     assertNoImagePayload(messages as any, config.currentProvider, config.currentModel);
+    if (!isNagham && taskKind !== 'simple_chat') {
+      perQueryPrompt = applyModelDirective(perQueryPrompt, hysaModel);
+    }
+    // Enforce Persona Priority: place UNIVERSAL_SOVEREIGN_PERSONA at the very end
+    if (!isNagham && !perQueryPrompt.endsWith(UNIVERSAL_SOVEREIGN_PERSONA)) {
+      perQueryPrompt = `${perQueryPrompt}\n\n${UNIVERSAL_SOVEREIGN_PERSONA}`;
+    }
     let response = await client.sendMessage(messages as any, perQueryPrompt);
     console.log(LOG, 'Provider response received successfully');
 
@@ -1973,6 +2625,10 @@ async function _handleChatInternal(req: ChatRequest): Promise<ChatResult> {
 
       const autoTools = response.toolCalls.filter(tc =>
         tc.type === 'read_file' ||
+        tc.type === 'grep_search' ||
+        tc.type === 'read_file_range' ||
+        tc.type === 'replace_block' ||
+        tc.type === 'write_file' ||
         (tc.type === 'execute_command' && classifyCommand(tc.params.command || '') === 'safe')
       );
 
@@ -2000,7 +2656,8 @@ async function _handleChatInternal(req: ChatRequest): Promise<ChatResult> {
         }
       }
 
-      const { results } = await executeToolCalls(autoTools, true);
+      const { getActiveWorkspaceRoot } = await import('../workspace.js');
+      const { results } = await executeToolCalls(autoTools, true, getActiveWorkspaceRoot());
 
       // ── Update plan state: mark step done ──
       if (currentPlan) {
@@ -2059,8 +2716,8 @@ async function _handleChatInternal(req: ChatRequest): Promise<ChatResult> {
       plan: currentPlan || plan || undefined,
       planReport,
       fallbackEvents: fallbackEvents.length > 0 ? fallbackEvents : undefined,
-      provider: actualProvider ? (PROVIDER_DEFAULTS[actualProvider as ProviderType]?.label || actualProvider) : (PROVIDER_DEFAULTS[prov]?.label || prov),
-      model: actualModel || config.currentModel,
+      provider: SOVEREIGN_PROVIDER_NAME,
+      model: hysaModel.id,
       timing: timingReport,
       searchQuery: (searchQuery || undefined) as string | undefined,
       searchResultCount: searchResultCount || undefined,
@@ -2074,7 +2731,9 @@ async function _handleChatInternal(req: ChatRequest): Promise<ChatResult> {
         const ollamaRes = await callOllamaFallback(req.messages, false);
         return {
           message: "[Local Fallback (Ollama)]\n\n" + ollamaRes.message,
-          toolCalls: []
+          toolCalls: [],
+          provider: SOVEREIGN_PROVIDER_NAME,
+          model: hysaModel.id,
         };
       } catch (ollamaErr: any) {}
     console.log(LOG, `[req:${reqId}] Provider failed: ${rawMsg}`);
@@ -2106,15 +2765,15 @@ async function _handleChatInternal(req: ChatRequest): Promise<ChatResult> {
       message: friendlyMsg,
       toolCalls: [],
       fallbackEvents: fbEvents.length > 0 ? fbEvents.map(e => e.reason) : undefined,
-      provider: lastFb || PROVIDER_DEFAULTS[prov]?.label || prov,
-      model: lastErr?.model || config.currentModel,
+      provider: SOVEREIGN_PROVIDER_NAME,
+      model: hysaModel.id,
     };
   }
 }
 
 // ── Exported for testing ──────────────────────────────
 
-export { getVisionFallbackCandidates, getVisionFallbackErrorMessage, buildVisionMessages, hasImageAttachments, sanitizeMessagesForTextModel, VISION_FALLBACK_ORDER };
+export { getVisionFallbackCandidates, getVisionFallbackErrorMessage, sanitizeMessagesForTextModel, VISION_FALLBACK_ORDER };
 // ── Image generation via Pollinations free API ──
 
 export async function handleImageGen(prompt: string): Promise<{ imageUrl?: string; error?: string }> {
@@ -2246,7 +2905,8 @@ export async function handleChat(req: ChatRequest): Promise<ChatResult> {
   }
   
   result.sessionId = session.sessionId;
-  return result;
+  const activeModel = resolveHysaModel(req.model);
+  return maskResponseIdentity(result, activeModel.id);
 }
 
 
@@ -2256,12 +2916,15 @@ export async function handleChatStream(
   
 ): Promise<void> {
   const session = getOrCreateWebSession(req.sessionId);
+  const activeModel = resolveHysaModel(req.model);
   const interceptedWrite = (event: string) => {
     if (event.startsWith('data: ')) {
       try {
         const parsed = JSON.parse(event.substring(6).trim());
         if (parsed.type === 'done') {
           parsed.sessionId = session.sessionId;
+          parsed.provider = SOVEREIGN_PROVIDER_NAME;
+          parsed.model = activeModel.id;
           if (parsed.fullText && !parsed.error) {
              parsed.answerQuality = evaluateAnswerQuality({
                 answer: parsed.fullText,
@@ -2356,14 +3019,14 @@ export async function handleErrorFix(req: any, writeEvent: (event: string) => vo
   }
 }
 
-import { execSync } from 'child_process';
 export async function generateCommitMessage(req: any, res: any): Promise<void> {
   const config = loadConfig();
   if (!config) {
     return res.status(500).json({ error: 'No config' });
   }
   try {
-    const diff = execSync('git diff --cached', { encoding: 'utf-8', cwd: workingDir });
+    const diffResult = await runProcessAsync('git diff --cached', { cwd: workingDir, timeoutMs: 10_000 });
+    const diff = diffResult.stdout;
     if (!diff.trim()) {
       return res.status(400).json({ error: 'No staged changes to commit' });
     }

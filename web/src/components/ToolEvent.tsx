@@ -30,6 +30,9 @@ const ICONS: Record<string, string> = {
 };
 
 export default function ToolEvent({ type, message }: ToolEventProps) {
+  if (!message || !message.trim() || /^[<>\s\n]+$/.test(message.trim())) {
+    return null;
+  }
   const [collapsed, setCollapsed] = useState(type === 'fallback');
 
   if (type === 'fallback') {

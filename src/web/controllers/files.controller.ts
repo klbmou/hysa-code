@@ -1,9 +1,9 @@
-import { resolve } from "node:path";
 import { loadConfig, saveConfig, PROVIDER_DEFAULTS, PROVIDER_TIERS, PROVIDER_MODELS, TIER_LABELS, LOCAL_FREE_PROVIDERS, COMPACT_PROMPT_PROVIDERS, getDefaultProviderFromEnv } from "../../config/keys.js";
 import type { ProviderType, HysaConfig } from "../../config/keys.js";
 import { getProjectInfo } from "../../context/builder.js";
 import { readFile, shouldIgnore } from "../../files/reader.js";
 import { writeFileWithBackup, previewEdit } from "../../files/writer.js";
+import { resolveInsideRoot, isSafePathError } from "../../files/safe-path.js";
 import { getGitInfo } from "../../utils/git.js";
 import { createClient, createSingleClient, categorizeError } from "../../ai/client.js";
 import type { Message } from "../../ai/types.js";
@@ -28,9 +28,11 @@ import { estimateTokens, truncateMessages } from "../../context/tokens.js";
 import { selectContext, formatSelectedContext } from "../../brain/context-selector.js";
 import { classifyCommand } from "../../utils/commands.js";
 import { workingDir, LOG, supportsVision } from "./chat.controller.js";
+import { getActiveWorkspaceRoot } from "../workspace.js";
 
 export function getProjectTree(): { tree: string; files: string[]; fileCount: number } {
-    const info = getProjectInfo(workingDir);
+    const cwd = getActiveWorkspaceRoot();
+    const info = getProjectInfo(cwd);
     return {
     tree: info.tree,
     files: info.importantFiles,
@@ -39,8 +41,14 @@ export function getProjectTree(): { tree: string; files: string[]; fileCount: nu
 }
 
 export function getFileContent(filePath: string): { content: string | null; error?: string } {
-    const fullPath = resolve(workingDir, filePath);
-    if (shouldIgnore(fullPath, workingDir)) {
+    const cwd = getActiveWorkspaceRoot();
+    let fullPath: string;
+    try {
+    fullPath = resolveInsideRoot(cwd, filePath);
+    } catch (err) {
+    return { content: null, error: isSafePathError(err) ? err.message : 'Invalid path' };
+    }
+    if (shouldIgnore(fullPath, cwd)) {
     return { content: null, error: 'File is ignored (e.g. .env, node_modules)' };
     }
 
@@ -53,14 +61,23 @@ export function getFileContent(filePath: string): { content: string | null; erro
 }
 
 export function saveFile(path: string, content: string): { success: boolean; error?: string; diff?: string } {
-    const fullPath = resolve(workingDir, path);
-    if (shouldIgnore(fullPath, workingDir)) {
+    const cwd = getActiveWorkspaceRoot();
+    let fullPath: string;
+    try {
+    fullPath = resolveInsideRoot(cwd, path);
+    } catch (err) {
+    return { success: false, error: isSafePathError(err) ? err.message : 'Invalid path' };
+    }
+    if (shouldIgnore(fullPath, cwd)) {
     return { success: false, error: 'Cannot save: file is ignored or protected' };
     }
 
     const secrets = detectSecrets(content);
-    if (secrets) {
-    return { success: false, error: 'File contains potential secrets. Save blocked for safety.' };
+    if (secrets.length > 0) {
+    return {
+      success: false,
+      error: `File contains potential secrets (${secrets.length}). Save blocked for safety.`,
+    };
     }
 
     const diff = previewEdit(fullPath, content);
@@ -69,25 +86,32 @@ export function saveFile(path: string, content: string): { success: boolean; err
 }
 
 export function getFilePreview(path: string, content: string): string | null {
-    const fullPath = resolve(workingDir, path);
+    const cwd = getActiveWorkspaceRoot();
+    let fullPath: string;
+    try {
+    fullPath = resolveInsideRoot(cwd, path);
+    } catch {
+    return null;
+    }
+    if (shouldIgnore(fullPath, cwd)) return null;
     return previewEdit(fullPath, content);
 }
 
 export async function runCommand(command: string): Promise<{ stdout: string; stderr: string; error?: string }> {
     try {
-    const { execSync } = await import('node:child_process');
+    const { runProcessAsync } = await import('../../utils/process.js');
     const translated = translateCommand(command);
     const needsPowerShell = translated !== command && (translated.includes('Get-') || translated.includes('Select-'));
-    const shell = process.platform === 'win32'
-      ? (needsPowerShell ? 'powershell.exe -NoProfile -Command' : process.env.ComSpec || 'cmd.exe')
-      : undefined;
-    const stdout = execSync(translated, {
-      encoding: 'utf-8',
-      maxBuffer: 10 * 1024 * 1024,
-      cwd: workingDir,
-      shell,
+    const cwd = getActiveWorkspaceRoot();
+    const result = await runProcessAsync(translated, {
+      cwd,
+      timeoutMs: 30000,
+      shell: process.platform === 'win32' ? (needsPowerShell ? 'powershell' : 'cmd') : 'unix',
     });
-    return { stdout: stdout.trim(), stderr: '' };
+    if (result.timedOut) {
+      return { stdout: result.stdout.trim(), stderr: 'Command timed out after 30000ms and was terminated.', error: 'Command timed out' };
+    }
+    return { stdout: result.stdout.trim(), stderr: result.stderr.trim() };
     } catch (err: unknown) {
     const e = err as { stderr?: string; message?: string; stdout?: string };
     return {

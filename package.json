@@ -1,6 +1,6 @@
 {
   "name": "hysa-code",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "Open-source AI coding assistant CLI - multiple providers including free cloud and local models",
   "type": "module",
   "license": "MIT",
@@ -22,12 +22,12 @@
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/hysa/hysa-code.git"
+    "url": "git+https://github.com/klbmou/hysa-code.git"
   },
   "bugs": {
-    "url": "https://github.com/hysa/hysa-code/issues"
+    "url": "https://github.com/klbmou/hysa-code/issues"
   },
-  "homepage": "https://github.com/hysa/hysa-code#readme",
+  "homepage": "https://github.com/klbmou/hysa-code#readme",
   "engines": {
     "node": ">=18.0.0"
   },
@@ -47,6 +47,7 @@
     "build:web": "cd web && npm install && npm run build",
     "build:bundle": "node ./node_modules/esbuild/bin/esbuild src/index.ts --bundle --platform=node --format=cjs --outfile=dist/bundle.cjs --external:esbuild",
     "build:exe": "electron-builder --win",
+    "desktop:build": "npm run build && npm run build:web && electron-builder --win portable",
     "start": "node dist/index.js",
     "start:render": "node dist/web/render-start.js",
     "start:prod": "powershell -Command \"$env:NODE_ENV='production';node dist/web/prod-cluster.cjs\"",
@@ -54,21 +55,61 @@
     "deploy:global": "powershell -ExecutionPolicy Bypass -File scripts\\deploy-global.ps1",
     "dev": "tsx src/index.ts",
     "dev:web": "cd web && npx vite",
+    "dev:mobile": "cd mobile && npx expo start",
+    "mobile:android": "cd mobile && npx expo run:android",
+    "mobile:ios": "cd mobile && npx expo run:ios",
+    "mobile:typecheck": "cd mobile && npx tsc --noEmit",
+    "mobile:lint": "cd mobile && npx expo lint",
+    "mobile:doctor": "cd mobile && npx expo-doctor",
     "check": "node ./node_modules/typescript/bin/tsc --noEmit",
     "test": "npx tsx --test --test-reporter=spec tests/*.test.ts",
     "test:memory": "npx tsx --test --test-reporter=spec tests/memory-writer.test.ts",
+    "test:knowledge": "npx tsx --test --test-reporter=spec tests/knowledge-manager.test.ts",
+    "test:enhancer": "npx tsx --test --test-reporter=spec tests/enhancer.test.ts",
+    "verify:knowledge-pipeline": "node ./node_modules/tsx/dist/cli.mjs scripts/verify-knowledge-pipeline.ts",
+    "verify:benchmark-tiers": "node ./node_modules/tsx/dist/cli.mjs scripts/benchmark-tiers.ts",
+    "verify:code-enhancer": "node ./node_modules/tsx/dist/cli.mjs scripts/verify-code-enhancer.ts",
+    "eval:iq": "node ./node_modules/tsx/dist/cli.mjs scripts/eval-hysa-iq.ts",
+    "eval:iq:quick": "node ./node_modules/tsx/dist/cli.mjs scripts/eval-hysa-iq.ts --quick",
+    "eval:iq:json": "node ./node_modules/tsx/dist/cli.mjs scripts/eval-hysa-iq.ts --json",
+    "smoke:env-protection": "powershell -ExecutionPolicy Bypass -File scripts\\smoke-env-protection.ps1",
+    "smoke:security": "powershell -ExecutionPolicy Bypass -File scripts\\security-smoke.ps1",
     "prepublishOnly": "npm run build && npm run build:web && npm run check",
-    "version": "node -e \"const fs=require('fs');const p=JSON.parse(fs.readFileSync('package.json'));p.version=process.env.npm_package_version;fs.writeFileSync('package.json',JSON.stringify(p,null,2)+'\\n')\""
+    "version": "node -e \"const fs=require('fs');const p=JSON.parse(fs.readFileSync('package.json'));p.version=process.env.npm_package_version;fs.writeFileSync('package.json',JSON.stringify(p,null,2)+'\\n')\"",
+    "smoke:agent-delegation": "powershell -ExecutionPolicy Bypass -File scripts\\smoke-agent-delegation.ps1",
+    "smoke:agent-orchestration": "powershell -ExecutionPolicy Bypass -File scripts\\smoke-agent-orchestration.ps1",
+    "smoke:agent-tool-planner": "powershell -ExecutionPolicy Bypass -File scripts\\smoke-agent-tool-planner.ps1",
+    "smoke:answer-quality": "powershell -ExecutionPolicy Bypass -File scripts\\smoke-answer-quality.ps1",
+    "smoke:auto-patch": "powershell -ExecutionPolicy Bypass -File scripts\\smoke-auto-patch.ps1",
+    "smoke:cli-delegation": "powershell -ExecutionPolicy Bypass -File scripts\\smoke-cli-delegation.ps1",
+    "smoke:e2e-server-start": "powershell -ExecutionPolicy Bypass -File scripts\\smoke-e2e-server-start.ps1",
+    "smoke:hysa-chat-e2e-deterministic": "powershell -ExecutionPolicy Bypass -File scripts\\smoke-hysa-chat-e2e-deterministic.ps1",
+    "smoke:hysa-chat-e2e": "powershell -ExecutionPolicy Bypass -File scripts\\smoke-hysa-chat-e2e.ps1",
+    "smoke:memory-aware-agent": "powershell -ExecutionPolicy Bypass -File scripts\\smoke-memory-aware-agent.ps1",
+    "smoke:tool-execution-loop": "powershell -ExecutionPolicy Bypass -File scripts\\smoke-tool-execution-loop.ps1",
+    "smoke:tool-synthesis": "powershell -ExecutionPolicy Bypass -File scripts\\smoke-tool-synthesis.ps1",
+    "smoke:tool-system": "powershell -ExecutionPolicy Bypass -File scripts\\smoke-tool-system.ps1",
+    "smoke:web-agent-approval": "powershell -ExecutionPolicy Bypass -File scripts\\smoke-web-agent-approval.ps1",
+    "smoke:web-brain-api": "powershell -ExecutionPolicy Bypass -File scripts\\smoke-web-brain-api.ps1",
+    "smoke:web-brain-session": "powershell -ExecutionPolicy Bypass -File scripts\\smoke-web-brain-session.ps1",
+    "smoke:web-recall": "powershell -ExecutionPolicy Bypass -File scripts\\smoke-web-recall.ps1",
+    "smoke:workspace-audit-e2e": "powershell -ExecutionPolicy Bypass -File scripts\\smoke-workspace-audit-e2e.ps1",
+    "smoke:workspace-audit": "powershell -ExecutionPolicy Bypass -File scripts\\smoke-workspace-audit.ps1"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.31.0",
     "@google/generative-ai": "^0.21.0",
     "@inquirer/prompts": "^7.0.0",
+    "@supabase/supabase-js": "^2.112.4",
+    "axios": "^1.20.0",
+    "cheerio": "^1.2.0",
     "commander": "^12.0.0",
     "diff": "^7.0.0",
     "express": "^5.2.1",
     "ignore": "^6.0.2",
+    "mammoth": "^1.12.2",
     "openai": "^4.70.0",
+    "pdf-parse": "^2.4.5",
     "picocolors": "^1.1.0",
     "playwright": "^1.60.0",
     "ws": "^8.21.3"
@@ -85,31 +126,34 @@
     "@types/diff": "^6.0.0",
     "@types/express": "^5.0.6",
     "@types/node": "^22.0.0",
+    "@types/react": "~19.2.4",
     "@types/ws": "^8.18.1",
     "@vitejs/plugin-react": "^4.3.0",
     "@yao-pkg/pkg": "^6.19.0",
+    "electron": "^44.0.0",
     "electron-builder": "^26.15.3",
     "react": "^18.3.0",
     "react-dom": "^18.3.0",
     "tsx": "^4.0.0",
     "typescript": "^5.5.0",
-    "vite": "^5.4.0",
-    "electron": "^44.0.0"
+    "vite": "^5.4.0"
   },
-  "main": "dist/desktop/main.js",
+  "main": "electron/main.cjs",
   "build": {
     "appId": "com.hysacode.neuralcore",
-    "productName": "HYSA Code",
+    "productName": "HYSA",
+    "asar": false,
     "win": {
-      "target": "nsis"
+      "target": "portable",
+      "artifactName": "HYSA.exe"
     },
     "directories": {
-      "output": "release-builds"
+      "output": "dist-electron"
     },
     "files": [
       "dist/**/*",
       "web/dist/**/*",
-      "src/desktop/main.js",
+      "electron/**/*",
       "package.json"
     ]
   }

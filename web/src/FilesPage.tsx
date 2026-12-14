@@ -5,7 +5,7 @@ import { FileDetails } from './components/FileDetails';
 import { FileItem, ACCEPT, SIZE_LIMITS, getExtension, getCategory } from './utils/fileHelpers';
 
 let idCounter = 0;
-function nextId(): string { return \ile_\\; }
+function nextId(): string { return `file_${++idCounter}`; }
 
 function readFileAsText(f: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -37,7 +37,7 @@ export default function FilesPage() {
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    const ws = new WebSocket(\ws://\/api/ws\);
+    const ws = new WebSocket(`ws://${window.location.host}/api/ws`);
     ws.onmessage = (event) => {
       try {
         const data = JSON.parse(event.data);
@@ -70,9 +70,9 @@ export default function FilesPage() {
       return item;
     }
 
-    if (f.size > SIZE_LIMITS[category]) {
+if (f.size > SIZE_LIMITS[category]) {
       item.status = 'too_large';
-      item.error = \File exceeds \MB limit\;
+      item.error = `File exceeds the size limit for ${category} files`;
       return item;
     }
 
@@ -143,11 +143,11 @@ export default function FilesPage() {
       const res = await fetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+body: JSON.stringify({
           messages: [
             {
               role: 'user',
-              content: \Here is the content of the file "\":\\n\\n\\\\\\\\\\\n\\\n\\\\\\\\\\\n\\nTask: \\
+              content: `Here is the content of the file "${selected.name}":\n\n\`\`\`\n${selected.textContent}\n\`\`\`\n\nTask: ${prompt}`
             }
           ]
         })
@@ -169,8 +169,8 @@ export default function FilesPage() {
   };
 
   return (
-    <div
-      className={\p-layout \\}
+<div
+      className="fp-layout"
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
       onDrop={onDrop}

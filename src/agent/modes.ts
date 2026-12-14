@@ -11,7 +11,7 @@ export const MODE_LABELS: Record<AgentMode, string> = {
 };
 
 export const MODE_DESCRIPTIONS: Record<AgentMode, string> = {
-  chat: 'Simple assistant replies. You answer questions and help with code.',
+  chat: 'Simple assistant replies. You answer general questions and help with code when asked.',
   builder: 'Focus on creating features, files, and projects. Generate complete, production-ready code.',
   debug: 'Focus on finding and fixing bugs. Be thorough, read files, analyze errors, and fix root causes.',
   refactor: 'Improve architecture and code quality. Suggest and apply refactoring with explanations.',

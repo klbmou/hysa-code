@@ -1,4 +1,4 @@
-import { execSync } from 'node:child_process';
+import { runProcessAsync } from '../utils/process.js';
 import type { ToolDefinition, ToolRunContext } from './types.js';
 
 const MAX_TEXT_LENGTH = 500;
@@ -170,7 +170,7 @@ export const moveMouseTool: ToolDefinition<MoveMouseInput, MoveMouseOutput> = {
     }
     try {
       const script = buildPowerShellScript('move_mouse', { x, y }, context);
-      execSync(`powershell -NoProfile -Command "${script.replace(/"/g, '\\"')}"`, { timeout: 5000 });
+      await runProcessAsync(script, { timeoutMs: 5000, shell: 'powershell' });
       return { ok: true, output: { x, y }, summary: `Cursor moved to (${x}, ${y})` };
     } catch (err: unknown) {
       const e = err as Error;
@@ -214,7 +214,7 @@ export const clickMouseTool: ToolDefinition<ClickMouseInput, ClickMouseOutput> =
     }
     try {
       const script = buildPowerShellScript('click_mouse', { button, count }, context);
-      execSync(`powershell -NoProfile -Command "${script.replace(/"/g, '\\"')}"`, { timeout: 10000 });
+      await runProcessAsync(script, { timeoutMs: 10000, shell: 'powershell' });
       return { ok: true, output: { button, count }, summary: `Clicked ${button} button ${count} time(s)` };
     } catch (err: unknown) {
       const e = err as Error;
@@ -260,7 +260,7 @@ export const typeKeyboardTool: ToolDefinition<TypeKeyboardInput, TypeKeyboardOut
     }
     try {
       const script = buildPowerShellScript('type_keyboard', { text }, context);
-      execSync(`powershell -NoProfile -Command "${script.replace(/"/g, '\\"')}"`, { timeout: 15000 });
+      await runProcessAsync(script, { timeoutMs: 15000, shell: 'powershell' });
       return { ok: true, output: { text, charCount: text.length }, summary: `Typed ${text.length} characters` };
     } catch (err: unknown) {
       const e = err as Error;
@@ -309,7 +309,7 @@ export const pressKeyTool: ToolDefinition<PressKeyInput, PressKeyOutput> = {
     }
     try {
       const script = buildPowerShellScript('press_key', { key }, context);
-      execSync(`powershell -NoProfile -Command "${script.replace(/"/g, '\\"')}"`, { timeout: 5000 });
+      await runProcessAsync(script, { timeoutMs: 5000, shell: 'powershell' });
       return { ok: true, output: { key }, summary: `Pressed key: ${key}` };
     } catch (err: unknown) {
       const e = err as Error;

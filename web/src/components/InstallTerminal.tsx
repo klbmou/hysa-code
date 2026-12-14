@@ -16,12 +16,12 @@ function CopyButton({ text }: { text: string }) {
 
 export function InstallTerminal() {
   const [tab, setTab] = useState<'release' | 'dev'>('release');
-  const releaseCmd = 'npm install -g hysa-code';
+  const releaseCmd = 'git clone https://github.com/klbmou/hysa-code && cd hysa-code && npm install && npm run build && npm start';
   const devCmds = [
     'git clone https://github.com/klbmou/hysa-code',
     'cd hysa-code',
     'npm install && npm run build && npm run build:web',
-    'npm install -g ./hysa-code-1.0.0.tgz',
+    'npm start',
   ];
 
   return (
@@ -59,7 +59,7 @@ export function InstallTerminal() {
         {tab === 'release' ? (
           <>
             <span className="lp-terminal-rec">Recommended</span>
-            <span>Stable release · no build required</span>
+            <span>Run from source via GitHub · no npm package needed</span>
           </>
         ) : (
           <>

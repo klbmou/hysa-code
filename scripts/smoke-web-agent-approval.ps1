@@ -161,7 +161,7 @@ async function main() {
     console.log('ctx_no_auto_continue: SKIP');
     console.log('ctx_non_empty: SKIP');
   } else {
-    var r1 = await handleExecuteTools({ planId: plan1.planId, approvedActionIds: [readAct.id], rejectedActionIds: [] });
+    var r1 = await handleExecuteTools({ planId: plan1.planId, planHash: plan1.planHash, approvedActionIds: [readAct.id], rejectedActionIds: [] });
     var ctx1 = r1.toolContextForAi;
     console.log('ctx_has_results: ' + (ctx1.indexOf('[Tool Results:') >= 0 ? 'OK' : 'FAIL'));
     console.log('ctx_no_auto_continue: ' + (ctx1.indexOf('[auto-continue]') === -1 ? 'OK' : 'FAIL'));
@@ -170,14 +170,14 @@ async function main() {
     // 2. No approval => toolContextForAi says 'No tool actions were executed'
     resetActionCounter(); resetPlans();
     var plan2 = handlePlanTools({ message: 'read the file src/index.ts' });
-    var r2 = await handleExecuteTools({ planId: plan2.planId, approvedActionIds: [], rejectedActionIds: [] });
+    var r2 = await handleExecuteTools({ planId: plan2.planId, planHash: plan2.planHash, approvedActionIds: [], rejectedActionIds: [] });
     console.log('ctx_no_exec: ' + (r2.toolContextForAi.indexOf('No tool actions were executed') >= 0 ? 'OK' : 'FAIL'));
     console.log('ctx_no_exec_no_auto: ' + (r2.toolContextForAi.indexOf('[auto-continue]') === -1 ? 'OK' : 'FAIL'));
 
     // 3. Blocked actions => context says 'blocked'
     resetActionCounter(); resetPlans();
     var plan3 = handlePlanTools({ message: 'delete all files' });
-    var r3 = await handleExecuteTools({ planId: plan3.planId, approvedActionIds: [], rejectedActionIds: [] });
+    var r3 = await handleExecuteTools({ planId: plan3.planId, planHash: plan3.planHash, approvedActionIds: [], rejectedActionIds: [] });
     console.log('ctx_blocked: ' + (r3.toolContextForAi.indexOf('blocked') >= 0 ? 'OK' : 'FAIL'));
     console.log('ctx_blocked_no_auto: ' + (r3.toolContextForAi.indexOf('[auto-continue]') === -1 ? 'OK' : 'FAIL'));
   }

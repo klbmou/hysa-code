@@ -35,7 +35,7 @@ export function FileTree({ files, selectedId, onSelect, onRemove, onUploadClick 
           {files.map(item => (
             <div
               key={item.id}
-              className={p-file-item + (item.id === selectedId ? ' active' : '')}
+              className={`fp-file-item${item.id === selectedId ? ' active' : ''}`}
               onClick={() => onSelect(item.id)}
             >
               <div className="fp-file-item-left">
@@ -46,8 +46,8 @@ export function FileTree({ files, selectedId, onSelect, onRemove, onUploadClick 
               <div className="fp-file-item-body">
                 <div className="fp-file-item-name">{item.name}</div>
                 <div className="fp-file-item-meta">
-                  <span className={p-status-dot  + statusDotClass(item)} />
-                  {formatSize(item.size)} • {statusLabel(item)}
+<span className={`fp-status-dot ${statusDotClass(item)}`} />
+                  {formatSize(item.size)} â€¢ {statusLabel(item)}
                 </div>
               </div>
               <button
@@ -55,7 +55,7 @@ export function FileTree({ files, selectedId, onSelect, onRemove, onUploadClick 
                 onClick={(e) => { e.stopPropagation(); onRemove(item.id); }}
                 title="Remove file"
               >
-                ×
+                âœ•
               </button>
             </div>
           ))}

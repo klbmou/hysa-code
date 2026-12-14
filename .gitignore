@@ -17,9 +17,21 @@ Thumbs.db
 .env.*
 .envrc
 
+# Cloudflare Tunnel / tunnel credentials and tokens
+cloudflared/
+.cloudflared/
+cert.pem
+*.pem
+*.cloudflared
+*tunnel*.json
+credentials.json
+
+HYSA_MEMORY.json
+
 # Logs
 *.log
 npm-debug.log*
+logs/
 
 *.tgz
 stdout.txt
@@ -35,4 +47,10 @@ web/public/*.exe
 # Build artifacts
 bin/
 dist/
+dist-electron/
 release-builds/
+
+# Generated / runtime state
+.expo/
+hysa-benchmarks/
+.restart_trigger

@@ -1,15 +1,10 @@
 import { existsSync, mkdirSync } from 'node:fs';
 import { resolve, normalize, relative, dirname } from 'node:path';
 import type { ToolDefinition, ToolRunContext } from './types.js';
-import { writeFileWithBackup, previewEdit } from '../files/writer.js';
+import { writeFileWithBackupLocked, previewEdit } from '../files/writer.js';
 import { readFile } from '../files/reader.js';
-
-function isWithinCwd(targetPath: string, cwd: string): boolean {
-  const resolved = resolve(normalize(targetPath));
-  const resolvedCwd = resolve(normalize(cwd));
-  const rel = relative(resolvedCwd, resolved);
-  return !rel.startsWith('..') && rel !== resolved;
-}
+import { resolveInsideRoot, isSafePathError } from '../files/safe-path.js';
+import { checkProductionGate } from '../hil/production-gate.js';
 
 interface WriteFileInput {
   path: string;
@@ -39,10 +34,12 @@ export const writeFileTool: ToolDefinition<WriteFileInput, WriteFileOutput> = {
   },
   async run(input: WriteFileInput, context: ToolRunContext) {
     const cwd = resolve(normalize(context.cwd));
-    const filePath = resolve(cwd, input.path);
-
-    if (!isWithinCwd(filePath, cwd)) {
-      return { ok: false, error: `Path "${input.path}" is outside the working directory`, summary: 'Path traversal blocked' };
+    let filePath: string;
+    try {
+      filePath = resolveInsideRoot(cwd, input.path);
+    } catch (err) {
+      const message = isSafePathError(err) ? err.message : 'Invalid path';
+      return { ok: false, error: `Path "${input.path}" rejected: ${message}`, summary: 'Path traversal blocked' };
     }
 
     const relPath = relative(cwd, filePath).replace(/\\/g, '/');
@@ -51,11 +48,27 @@ export const writeFileTool: ToolDefinition<WriteFileInput, WriteFileOutput> = {
     const originalContent = readFile(filePath);
     const diff = originalContent !== null ? previewEdit(filePath, input.content) : null;
 
+    const gate = checkProductionGate(input.content);
+    const gateNote =
+      gate.errors.length > 0
+        ? ` HIL gate (${gate.mode}): ${gate.errors[0]}`
+        : gate.warnings.length > 0
+          ? ` HIL gate (${gate.mode}): ${gate.warnings.join('; ')}`
+          : '';
+
+    if (!gate.ok) {
+      return {
+        ok: false,
+        error: `HIL strict mode blocked write: ${gate.errors[0] ?? 'invalid HIL plan'}`,
+        summary: `HIL strict gate blocked write to ${relPath}`,
+      };
+    }
+
     if (context.dryRun) {
       return {
         ok: true,
         output: { path: relPath, diff: diff ?? undefined, backupCreated: false },
-        summary: `[DRY-RUN] Would write ${relPath}${diff ? ' (changes: see diff)' : ' (new file)'}`,
+        summary: `[DRY-RUN] Would write ${relPath}${diff ? ' (changes: see diff)' : ' (new file)'}${gateNote}`,
         proposedAction: { path: relPath, diff, isNewFile: originalContent === null },
         requiresApproval: true,
         approvalReason: 'Writing files may modify project source code',
@@ -81,12 +94,12 @@ export const writeFileTool: ToolDefinition<WriteFileInput, WriteFileOutput> = {
         }
       }
       const hadBackup = existsSync(filePath);
-      writeFileWithBackup(filePath, input.content);
+      await writeFileWithBackupLocked(filePath, input.content);
 
       return {
         ok: true,
         output: { path: relPath, diff: diff ?? undefined, backupCreated: hadBackup },
-        summary: `Wrote ${relPath}${diff ? ` (${diff.split('\n').filter(l => l.startsWith('+') || l.startsWith('-')).length} line changes)` : ' (new file)'}`,
+        summary: `Wrote ${relPath}${diff ? ` (${diff.split('\n').filter(l => l.startsWith('+') || l.startsWith('-')).length} line changes)` : ' (new file)'}${gateNote}`,
       };
     } catch (err: unknown) {
       const e = err as Error;

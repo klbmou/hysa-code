@@ -1,9 +1,11 @@
 import { planToolActionsForTask } from '../agent/tool-planner.js';
-import { runTool, listTools } from '../tools/registry.js';
+import { executeMultiStepPlan } from '../agent/multi-step-agent.js';
+import { runTool } from '../tools/registry.js';
 import { isDangerousCommand } from '../tools/approval.js';
 import type { AgentToolPlan } from '../agent/tool-planner.js';
 import type { ToolRunContext } from '../tools/types.js';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { getActiveWorkspaceRoot } from './workspace.js';
 
 interface PlanRequest {
   message: string;
@@ -23,6 +25,7 @@ interface PlanAction {
 
 interface PlanResponse {
   planId: string;
+  planHash: string;
   actions: PlanAction[];
   hasExecutableActions: boolean;
   hasBlockedActions: boolean;
@@ -30,6 +33,7 @@ interface PlanResponse {
 
 interface ExecuteRequest {
   planId: string;
+  planHash: string;
   approvedActionIds: string[];
   rejectedActionIds: string[];
 }
@@ -44,11 +48,47 @@ interface ExecuteActionResult {
 
 interface ExecuteResponse {
   planId: string;
+  planHash: string;
   results: ExecuteActionResult[];
   toolContextForAi: string;
 }
 
-const plans = new Map<string, AgentToolPlan>();
+interface StoredPlan {
+  plan: AgentToolPlan;
+  planHash: string;
+  workspaceRoot: string;
+}
+
+const plans = new Map<string, StoredPlan>();
+
+function canonicalize(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalize);
+  if (value && typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    const sorted: Record<string, unknown> = {};
+    for (const key of Object.keys(record).sort()) sorted[key] = canonicalize(record[key]);
+    return sorted;
+  }
+  return value;
+}
+
+/** Deterministic SHA-256 binding of the reviewed plan + its workspace root. */
+export function computePlanHash(plan: AgentToolPlan, workspaceRoot: string): string {
+  const relevant = {
+    workspaceRoot,
+    taskKind: plan.taskKind,
+    blocked: plan.blocked,
+    actions: plan.actions.map(a => ({
+      id: a.id,
+      toolName: a.toolName,
+      status: a.status,
+      approvalPolicy: a.approvalPolicy,
+      riskLevel: a.riskLevel,
+      input: a.input,
+    })),
+  };
+  return createHash('sha256').update(JSON.stringify(canonicalize(relevant))).digest('hex');
+}
 
 function sanitizeInputPreview(input: Record<string, unknown>): string {
   const safe: Record<string, string> = {};
@@ -111,9 +151,11 @@ export function handlePlanTools(reqBody: unknown): PlanResponse {
     throw new Error('Missing or invalid message field');
   }
 
-  const plan = planToolActionsForTask({ userText: message });
+  const workspaceRoot = getActiveWorkspaceRoot();
+  const plan = planToolActionsForTask({ userText: message, cwd: workspaceRoot });
   const planId = randomUUID();
-  plans.set(planId, plan);
+  const planHash = computePlanHash(plan, workspaceRoot);
+  plans.set(planId, { plan, planHash, workspaceRoot });
 
   const actions: PlanAction[] = plan.actions.map(a => {
     const blockedReason = a.status === 'blocked' ? (getBlockedReason(a.toolName, a.input) || 'Blocked by safety policy') : undefined;
@@ -131,6 +173,7 @@ export function handlePlanTools(reqBody: unknown): PlanResponse {
 
   return {
     planId,
+    planHash,
     actions,
     hasExecutableActions: actions.some(a => a.status === 'ready' || a.status === 'requires_approval' || a.status === 'proposed'),
     hasBlockedActions: actions.some(a => a.status === 'blocked'),
@@ -138,17 +181,29 @@ export function handlePlanTools(reqBody: unknown): PlanResponse {
 }
 
 export async function handleExecuteTools(reqBody: unknown): Promise<ExecuteResponse> {
-  const { planId, approvedActionIds = [], rejectedActionIds = [] } = reqBody as ExecuteRequest;
+  const { planId, planHash, approvedActionIds = [], rejectedActionIds = [] } = reqBody as ExecuteRequest;
 
   if (!planId) {
     throw new Error('Missing planId');
   }
-
-  const plan = plans.get(planId);
-  if (!plan) {
-    throw new Error(`Plan not found: ${planId}`);
+  if (!planHash) {
+    throw new Error('Missing planHash');
   }
 
+  const stored = plans.get(planId);
+  if (!stored) {
+    throw new Error(`Plan not found: ${planId}`);
+  }
+  if (stored.planHash !== planHash) {
+    throw new Error('Plan hash mismatch: the reviewed plan no longer matches the stored plan');
+  }
+
+  const currentRoot = getActiveWorkspaceRoot();
+  if (stored.workspaceRoot !== currentRoot) {
+    throw new Error('Workspace changed since this plan was created; please plan again');
+  }
+
+  const plan = stored.plan;
   const results: ExecuteActionResult[] = [];
   const executedOk: Array<{ actionId: string; toolName: string; ok: boolean; summary: string; error?: string }> = [];
 
@@ -193,7 +248,7 @@ export async function handleExecuteTools(reqBody: unknown): Promise<ExecuteRespo
 
     try {
       const context: ToolRunContext = {
-        cwd: process.cwd(),
+        cwd: stored.workspaceRoot,
         approved: true,
         source: 'web',
       };
@@ -235,6 +290,7 @@ export async function handleExecuteTools(reqBody: unknown): Promise<ExecuteRespo
 
   return {
     planId,
+    planHash,
     results,
     toolContextForAi,
   };
@@ -266,5 +322,62 @@ export function resetPlans(): void {
 }
 
 export function getStoredPlan(planId: string): AgentToolPlan | undefined {
-  return plans.get(planId);
+  return plans.get(planId)?.plan;
+}
+
+// ── Multi-step agent endpoint ──────────────────────────────────────
+
+interface MultiStepRequest {
+  message: string;
+  cwd?: string;
+  source?: 'cli' | 'web' | 'test';
+  maxIterations?: number;
+  approvedActionIds?: string[];
+}
+
+interface MultiStepStep {
+  iteration: number;
+  decision: 'CONTINUE' | 'COMPLETE' | 'STOP' | 'BLOCKED' | 'REPLAN';
+  executedActions: Array<{ actionId: string; toolName: string; ok: boolean; summary: string; error?: string }>;
+  observations: Array<{ actionId: string; toolName: string; type: string; detail: string }>;
+}
+
+interface MultiStepResponse {
+  stoppedReason: string;
+  iterationsUsed: number;
+  totalActions: number;
+  steps: MultiStepStep[];
+  toolContextForAi: string;
+  pendingApproval: boolean;
+  blocked: boolean;
+}
+
+export async function handleMultiStep(reqBody: unknown): Promise<MultiStepResponse> {
+  const { message, cwd, source = 'web', maxIterations, approvedActionIds = [] } = reqBody as MultiStepRequest;
+  if (!message || typeof message !== 'string') {
+    throw new Error('Missing message field');
+  }
+
+  const result = await executeMultiStepPlan({
+    userText: message,
+    cwd,
+    source: (source === 'cli' || source === 'test' ? source : 'web') as 'cli' | 'web' | 'test',
+    maxIterations,
+    approvedActionIds,
+  });
+
+  return {
+    stoppedReason: result.stoppedReason,
+    iterationsUsed: result.iterationsUsed,
+    totalActions: result.totalActions,
+    steps: result.steps.map(s => ({
+      iteration: s.iteration,
+      decision: s.decision,
+      executedActions: s.executedActions.map(a => ({ actionId: a.actionId, toolName: a.toolName, ok: a.ok, summary: a.summary, error: a.error })),
+      observations: s.observations,
+    })),
+    toolContextForAi: result.toolContextForAi,
+    pendingApproval: result.stoppedReason === 'approval_required' || (approvedActionIds.length === 0 && result.stoppedReason !== 'blocked' && result.stoppedReason !== 'completed'),
+    blocked: result.stoppedReason === 'blocked',
+  };
 }

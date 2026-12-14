@@ -114,7 +114,8 @@ try {
       Write-Result "no raw JSON leak" "FAIL"
     }
 
-    if ($result.error) {
+    $hasErrorProp = $result.PSObject.Properties['error'] -and $result.PSObject.Properties['error'].Value
+    if ($hasErrorProp) {
       if ($TreatRateLimitAsWarning) {
         Write-Result "no crash/error" "RATE_LIMIT"
       } else {
@@ -168,7 +169,7 @@ try {
           Write-Result "sessionId for Arabic request" "FAIL"
         }
 
-        if ($result.error) {
+        if ($result.PSObject.Properties['error'] -and $result.PSObject.Properties['error'].Value) {
           if ($TreatRateLimitAsWarning) {
             Write-Result "Arabic request no crash" "RATE_LIMIT"
           } else {

@@ -202,10 +202,10 @@ if ($cliContent -match "program\.command\('agent'\)") {
 } else {
   Write-Result "CLI agent command registered" "FAIL"
 }
-if ($cliContent -match "import .* runToolExecutionLoop") {
-  Write-Result "execution loop imported in CLI" "OK"
+if ($cliContent -match "import .* executeMultiStepPlan") {
+  Write-Result "execution loop imported in CLI (via executeMultiStepPlan)" "OK"
 } else {
-  Write-Result "execution loop imported in CLI" "FAIL"
+  Write-Result "execution loop imported in CLI (via executeMultiStepPlan)" "FAIL"
 }
 
 # 7. Verify package.json scripts

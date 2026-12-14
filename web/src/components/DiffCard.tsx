@@ -28,6 +28,9 @@ function CheckIcon() {
 }
 
 export default function DiffCard({ filePath, diff, content, onApply, onOpenFile, yolo, onComplete }: DiffCardProps) {
+  if ((!diff || !diff.trim() || /^[<>\s\n]+$/.test(diff.trim())) && (!content || !content.trim())) {
+    return null;
+  }
   const [result, setResult] = useState<{ ok: boolean; msg: string } | null>(null);
   const [applying, setApplying] = useState(false);
   const [diffCopied, setDiffCopied] = useState(false);

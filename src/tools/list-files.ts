@@ -1,16 +1,10 @@
 import { readdirSync, statSync } from 'node:fs';
 import { join, relative, resolve, normalize } from 'node:path';
 import type { ToolDefinition, ToolRunContext } from './types.js';
+import { resolveInsideRoot, isSafePathError } from '../files/safe-path.js';
 
 const IGNORE_DIRS = new Set(['node_modules', '.git', '.hysa', 'dist', 'build', '.next', '.cache', '__pycache__', 'coverage']);
 const IGNORE_FILES = new Set(['package-lock.json', 'yarn.lock', 'pnpm-lock.yaml', '.DS_Store']);
-
-function isWithinCwd(targetDir: string, cwd: string): boolean {
-  const resolved = resolve(normalize(targetDir));
-  const resolvedCwd = resolve(normalize(cwd));
-  const rel = relative(resolvedCwd, resolved);
-  return !rel.startsWith('..') && rel !== resolved;
-}
 
 interface ListFilesInput {
   path?: string;
@@ -40,10 +34,14 @@ export const listFilesTool: ToolDefinition<ListFilesInput, ListFilesOutput> = {
   },
   async run(input: ListFilesInput, context: ToolRunContext) {
     const cwd = resolve(normalize(context.cwd));
-    const targetDir = input.path ? resolve(cwd, input.path) : cwd;
-
-    if (!isWithinCwd(targetDir, cwd)) {
-      return { ok: false, error: `Path "${input.path || cwd}" is outside the working directory`, summary: 'Path traversal blocked' };
+    let targetDir = cwd;
+    if (input.path) {
+      try {
+        targetDir = resolveInsideRoot(cwd, input.path);
+      } catch (err) {
+        const message = isSafePathError(err) ? err.message : 'Invalid path';
+        return { ok: false, error: `Path "${input.path}" rejected: ${message}`, summary: 'Path traversal blocked' };
+      }
     }
 
     const maxDepth = Math.min(input.maxDepth ?? 1, 5);

@@ -2,7 +2,7 @@ import { getBrainStatus, readProjectMap, readRecentEvents } from '../brain/store
 import { getGraphStats, getInspectReport } from '../brain/graph-store.js';
 import { buildRecallContext, formatRecallContext, isRecallAvailable } from '../brain/recall.js';
 import { getWebSessionCount } from '../brain/web-session.js';
-import { getGitInfo } from '../utils/git.js';
+import { getGitInfoAsync } from '../utils/git.js';
 
 const workingDir = process.cwd();
 
@@ -24,7 +24,7 @@ export async function getBrainStatusHandler(): Promise<BrainStatusResult> {
     const status = await getBrainStatus();
     const graphStats = await getGraphStats().catch(() => null);
     const recallAvail = await isRecallAvailable().catch(() => false);
-    const gitInfo = getGitInfo(workingDir);
+    const gitInfo = await getGitInfoAsync(workingDir);
 
     return {
       exists: status.exists,

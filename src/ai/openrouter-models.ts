@@ -30,7 +30,7 @@ export async function fetchOpenRouterModels(apiKey: string): Promise<OpenRouterM
     headers: {
       'Authorization': `Bearer ${cleaned}`,
       'Content-Type': 'application/json',
-      'HTTP-Referer': 'https://github.com/hysa-code',
+      'HTTP-Referer': 'https://github.com/klbmou/hysa-code',
       'X-Title': 'HYSA Code',
     },
     signal: AbortSignal.timeout(10000),

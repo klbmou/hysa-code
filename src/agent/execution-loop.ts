@@ -96,7 +96,10 @@ async function executeWithApproval(
     })),
   };
 
-  const results = await executeApprovedToolPlan(approvedPlan, context);
+  const results = await executeApprovedToolPlan(approvedPlan, {
+    ...context,
+    approvedActionIds,
+  });
 
   return results.map(r => ({
     actionId: r.actionId,
@@ -134,15 +137,10 @@ export async function runToolExecutionLoop(input: ToolExecutionLoopInput): Promi
 
   // Execute approved/ready actions
   if (!dryRun && !plan.blocked) {
-    const approvedCtx = {
-      cwd,
-      approved: approvedActionIds.length > 0,
-      source: input.source,
-    };
-
     const results = await executeWithApproval(plan, approvedActionIds, {
-      ...approvedCtx,
-      approved: approvedActionIds.length > 0,
+      cwd,
+      approved: false,
+      source: input.source,
     });
 
     for (const r of results) {

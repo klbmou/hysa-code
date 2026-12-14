@@ -119,6 +119,7 @@ async function probeProvider(provider: ProviderType, model: string, config: Hysa
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(), 8000);
+    timer.unref?.();
     try {
       const client = createSingleClient(provider, model, config.apiKeys as Record<string, string>, config.ollamaBaseUrl || '', config.localOpenAiBaseUrl || '', config.localOpenAiModel || '', config);
       const probeResult = await client.sendMessage([{ role: 'user', content: 'ping' }], '', ac.signal);
@@ -133,7 +134,10 @@ async function probeProvider(provider: ProviderType, model: string, config: Hysa
     } catch {
       clearTimeout(timer);
       if (forNinerouter && attempt < maxAttempts) {
-        await new Promise(r => setTimeout(r, 3000));
+        await new Promise<void>(r => {
+          const sleep = setTimeout(r, 3000);
+          sleep.unref?.();
+        });
         continue;
       }
     }
@@ -219,6 +223,9 @@ export class Watchdog {
     probeTimer = setInterval(() => { probeAllProviders(this.config); }, 30000);
     recoveryTimer = setInterval(() => { probeAllProviders(this.config); }, 15000);
     ninerouterKeepaliveTimer = setInterval(() => { probeNinerouterOnly(this.config); }, NINEROUTER_KEEPALIVE_MS);
+    probeTimer.unref?.();
+    recoveryTimer.unref?.();
+    ninerouterKeepaliveTimer.unref?.();
     probeAllProviders(this.config);
     probeNinerouterOnly(this.config);
     console.log('[Watchdog] Started — monitoring provider health');
@@ -314,7 +321,7 @@ export async function dispatchConcurrentRequest(
   onEvent?: (event: any) => void,
   signal?: AbortSignal
 ): Promise<any> {
-  const nrModel = config.ninerouterModel || 'oc/deepseek-v4-flash-free';
+  const nrModel = config.ninerouterModel || 'auto';
   const otherModel = config.openaiRouterModel || 'gpt-4o-mini';
 
   const nrClient = createSingleClient(

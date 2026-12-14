@@ -1,5 +1,119 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import MessageBubble from './components/MessageBubble.js';
+import MessageBubble, { isGhostContent, scrubBracketArtifacts } from './components/MessageBubble.js';
+import SettingsPanel from './components/SettingsPanel.js';
+import DiffViewer, { type PendingAgentAction } from './components/DiffViewer.js';
+import PrivacyPolicy from './components/PrivacyPolicy.js';
+import NaghamCompanion from './components/NaghamCompanion.js';
+import ToolPlanPanel from './components/ToolPlanPanel.js';
+import MultiStepPanel from './components/MultiStepPanel.js';
+import type { AgentPlanAction, AgentActionResult, AgentMultiStepResponse } from './lib/agent-api.js';
+import { planAgentTask, executeAgentPlan, runMultiStepTask } from './lib/agent-api.js';
+
+// --- Types & Interfaces ---
+
+export type HysaModel = 'hysa-3.5-flash' | 'hysa-3.5-pro' | 'hysa-3.5-ultra';
+
+export const MODEL_LABELS: Record<HysaModel, string> = {
+  'hysa-3.5-pro': 'HYSA 3.5 PRO',
+  'hysa-3.5-flash': 'HYSA 3.5 FLASH',
+  'hysa-3.5-ultra': 'HYSA 3.5 ULTRA',
+};
+
+export interface ModelOption {
+  id: HysaModel;
+  title: string;
+  description: string;
+}
+
+export const MODEL_OPTIONS: ModelOption[] = [
+  {
+    id: 'hysa-3.5-pro',
+    title: 'HYSA 3.5 PRO',
+    description: 'Senior code & full-stack architecture',
+  },
+  {
+    id: 'hysa-3.5-flash',
+    title: 'HYSA 3.5 FLASH',
+    description: 'Ultra-fast direct execution',
+  },
+  {
+    id: 'hysa-3.5-ultra',
+    title: 'HYSA 3.5 ULTRA',
+    description: 'Deep multi-step reasoning & complex logic',
+  },
+];
+
+export interface AttachedFile {
+  name: string;
+  size: number;
+  type: string;
+  dataUrl?: string;
+  base64?: string;
+}
+
+export interface AgentStepInfo {
+  step: number;
+  tool: string;
+  args?: Record<string, any>;
+}
+
+export interface ActivityStepInfo {
+  step: string;
+  index: number;
+  label: string;
+  status: 'start' | 'done';
+}
+
+export interface ChatAgentPlan {
+  planId: string;
+  planHash: string;
+  actions: AgentPlanAction[];
+  hasBlockedActions: boolean;
+  hasExecutableActions: boolean;
+  results?: AgentActionResult[];
+}
+
+export interface ChatAgentRun {
+  running: boolean;
+  result?: AgentMultiStepResponse;
+  error?: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  typewriter?: boolean;
+  attachments?: AttachedFile[];
+  pendingAction?: PendingAgentAction;
+  agentSteps?: AgentStepInfo[];
+  activitySteps?: ActivityStepInfo[];
+  agentTask?: string;
+  agentPlan?: ChatAgentPlan;
+  agentRun?: ChatAgentRun;
+}
+
+export function upsertActivityStep(
+  steps: ActivityStepInfo[],
+  incoming: ActivityStepInfo
+): ActivityStepInfo[] {
+  const existing = steps.findIndex(s => s.step === incoming.step);
+  if (existing === -1) {
+    return [...steps, incoming].sort((a, b) => a.index - b.index);
+  }
+  const next = [...steps];
+  next[existing] = { ...incoming, step: next[existing].step };
+  return next.sort((a, b) => a.index - b.index);
+}
+
+export interface ChatSession {
+  id: string;
+  title: string;
+  messages: ChatMessage[];
+  createdAt: number;
+}
+
+// --- Landing Page Static Data ---
 
 const COMMANDS = [
   { cmd: 'hysa chat', desc: 'Start interactive AI session' },
@@ -26,28 +140,253 @@ const WORKFLOW = [
   { num: '04', title: 'Run commands safely', desc: 'Tests, linters, and builds -- dangerous commands always ask first.' },
 ];
 
-const GREETING = 'HYSA Code initialized. How can I help you with your codebase?';
+const PILLARS = [
+  {
+    icon: '🧩',
+    title: 'HIL Architecture',
+    desc: 'Every task starts with a structured planning block — intent, blueprint, safety constraints, and an execution plan — so the model plans before it codes.',
+  },
+  {
+    icon: '🔁',
+    title: 'Self-Correction Loop',
+    desc: 'Generated output is validated automatically. Failing plans and code are reflected back until they pass — no silent broken answers.',
+  },
+  {
+    icon: '💾',
+    title: 'Local & Lightweight',
+    desc: 'Runs on your machine with your own AI providers. No cloud lock-in, no telemetry — your code and conversations never leave your computer.',
+  },
+];
 
-function makeInitMessage(typewriter) {
-  return { id: 'init', role: 'assistant', content: GREETING, typewriter: !!typewriter };
+// The CLI/desktop artifact is served by the HYSA web server.
+const CLI_DOWNLOAD_URL = '/api/desktop/download';
+
+// Smart titling for chat sessions
+function generateSessionTitle(prompt: string): string {
+  if (!prompt || !prompt.trim()) return 'New Conversation';
+  let clean = prompt.trim();
+  clean = clean.replace(/^(hey|hello|hi|please|can you|could you|help me|how to|how do i|what is|explain|write|create|generate)\s+/i, '');
+  clean = clean.replace(/[^\w\s\u0600-\u06FF-].*$/, '');
+  clean = clean.trim();
+  if (!clean) clean = prompt.trim();
+  clean = clean.charAt(0).toUpperCase() + clean.slice(1);
+  if (clean.length > 32) {
+    return clean.slice(0, 30).trim() + '…';
+  }
+  return clean;
 }
 
-function CopyButton({ text }) {
+// --- Image Studio Templates ---
+
+interface ImageTemplate {
+  id: string;
+  title: string;
+  category: string;
+  prompt: string;
+  gradient: string;
+  accent: string;
+  svgIcon: React.ReactNode;
+}
+
+const IMAGE_TEMPLATES: ImageTemplate[] = [
+  {
+    id: 'cyberpunk-city',
+    title: 'Isometric Cyberpunk City',
+    category: '3D Concept',
+    gradient: 'from-[#1a103c] via-[#241242] to-[#0f172a]',
+    accent: '#38bdf8',
+    prompt: 'Futuristic isometric cyberpunk metropolis illuminated by neon violet and cyan lights, hyper-detailed architectural cutaway, reflective rain-slicked asphalt, octane render 8k',
+    svgIcon: (
+      <svg className="w-full h-full" viewBox="0 0 200 120" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <rect width="200" height="120" rx="8" fill="#141124" />
+        <path d="M100 20L170 55L100 90L30 55L100 20Z" fill="#1f1a3a" stroke="#818cf8" strokeWidth="1.5" />
+        <path d="M30 55L100 90V110L30 75V55Z" fill="#131026" stroke="#4f46e5" strokeWidth="1.5" />
+        <path d="M170 55L100 90V110L170 75V55Z" fill="#1c1638" stroke="#6366f1" strokeWidth="1.5" />
+        <rect x="85" y="40" width="30" height="35" fill="#38bdf8" fillOpacity="0.8" />
+        <circle cx="100" cy="50" r="12" fill="#ec4899" fillOpacity="0.7" />
+        <line x1="30" y1="55" x2="100" y2="90" stroke="#06b6d4" strokeWidth="1" strokeDasharray="3 3" />
+      </svg>
+    ),
+  },
+  {
+    id: 'neural-core',
+    title: 'Quantum Neural Core',
+    category: 'Abstract Tech',
+    gradient: 'from-[#092227] via-[#0b2e36] to-[#08151c]',
+    accent: '#34d399',
+    prompt: 'Glowing 3D neural network core with floating holographic optical cubes, iridescent prisms, deep obsidian vacuum, cinematic studio lighting, volumetric glow',
+    svgIcon: (
+      <svg className="w-full h-full" viewBox="0 0 200 120" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <rect width="200" height="120" rx="8" fill="#0b171c" />
+        <circle cx="100" cy="60" r="32" stroke="#10b981" strokeWidth="1.5" strokeDasharray="4 2" />
+        <circle cx="100" cy="60" r="18" fill="#059669" fillOpacity="0.4" stroke="#34d399" strokeWidth="2" />
+        <line x1="60" y1="60" x2="140" y2="60" stroke="#6ee7b7" strokeWidth="1" />
+        <line x1="100" y1="20" x2="100" y2="100" stroke="#6ee7b7" strokeWidth="1" />
+        <circle cx="60" cy="60" r="4" fill="#a7f3d0" />
+        <circle cx="140" cy="60" r="4" fill="#a7f3d0" />
+        <circle cx="100" cy="20" r="4" fill="#a7f3d0" />
+        <circle cx="100" cy="100" r="4" fill="#a7f3d0" />
+      </svg>
+    ),
+  },
+  {
+    id: 'nordic-villa',
+    title: 'Nordic Brutalist Villa',
+    category: 'Architecture',
+    gradient: 'from-[#291b15] via-[#241b17] to-[#121214]',
+    accent: '#fbbf24',
+    prompt: 'Modern minimalist brutalist residence integrated into a snowy Norwegian pine forest, warm floor-to-ceiling glass interior illumination, dusk architectural photography',
+    svgIcon: (
+      <svg className="w-full h-full" viewBox="0 0 200 120" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <rect width="200" height="120" rx="8" fill="#181514" />
+        <path d="M40 90L75 40L140 40L160 90H40Z" fill="#2d2623" stroke="#78716c" strokeWidth="1.5" />
+        <rect x="75" y="55" width="55" height="35" fill="#f59e0b" fillOpacity="0.75" rx="2" />
+        <line x1="102" y1="55" x2="102" y2="90" stroke="#292524" strokeWidth="1.5" />
+        <path d="M20 90L200 90" stroke="#d6d3d1" strokeWidth="2" />
+        <path d="M165 30L175 60H155L165 30Z" fill="#44403c" />
+      </svg>
+    ),
+  },
+  {
+    id: 'synthwave-road',
+    title: 'Synthwave Cyber Highway',
+    category: 'Retro Futurism',
+    gradient: 'from-[#3b0d2d] via-[#2c0b25] to-[#110a17]',
+    accent: '#f43f5e',
+    prompt: 'Retro 80s synthwave horizon with wireframe grid sunset, glowing chrome sports car on a cosmic neon highway, purple and amber palette 4k',
+    svgIcon: (
+      <svg className="w-full h-full" viewBox="0 0 200 120" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <rect width="200" height="120" rx="8" fill="#190d1f" />
+        <circle cx="100" cy="65" r="26" fill="#f43f5e" fillOpacity="0.8" />
+        <path d="M20 110L80 75H120L180 110" stroke="#d946ef" strokeWidth="1.5" />
+        <line x1="100" y1="75" x2="100" y2="110" stroke="#f43f5e" strokeWidth="1" strokeDasharray="3 3" />
+        <line x1="30" y1="95" x2="170" y2="95" stroke="#a855f7" strokeWidth="1" />
+        <line x1="50" y1="85" x2="150" y2="85" stroke="#a855f7" strokeWidth="1" />
+      </svg>
+    ),
+  },
+  {
+    id: 'macro-droplets',
+    title: 'Iridescent Prism Droplets',
+    category: 'Macro Lens',
+    gradient: 'from-[#0f1f38] via-[#122842] to-[#0a101f]',
+    accent: '#60a5fa',
+    prompt: 'Extreme macro photograph of water droplets resting on iridescent obsidian feathers, kaleidoscopic spectral reflections, ultra sharp focus',
+    svgIcon: (
+      <svg className="w-full h-full" viewBox="0 0 200 120" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <rect width="200" height="120" rx="8" fill="#0e1726" />
+        <circle cx="85" cy="55" r="22" fill="#3b82f6" fillOpacity="0.3" stroke="#60a5fa" strokeWidth="1.5" />
+        <circle cx="125" cy="70" r="14" fill="#06b6d4" fillOpacity="0.4" stroke="#38bdf8" strokeWidth="1.5" />
+        <circle cx="135" cy="40" r="8" fill="#818cf8" fillOpacity="0.5" stroke="#a5b4fc" strokeWidth="1" />
+        <path d="M78 48Q85 40 92 48" stroke="#ffffff" strokeWidth="2" strokeLinecap="round" />
+        <path d="M120 66Q125 61 129 66" stroke="#ffffff" strokeWidth="1.5" strokeLinecap="round" />
+      </svg>
+    ),
+  },
+  {
+    id: 'biomech-sentinel',
+    title: 'Biomechanical Sentinel',
+    category: 'Sci-Fi Character',
+    gradient: 'from-[#231a16] via-[#1e1919] to-[#121214]',
+    accent: '#f97316',
+    prompt: 'Sculpted porcelain and brass biomechanical android meditating inside an ancient overgrown solarium, soft volumetric god rays, hyper-detailed digital art',
+    svgIcon: (
+      <svg className="w-full h-full" viewBox="0 0 200 120" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <rect width="200" height="120" rx="8" fill="#181514" />
+        <circle cx="100" cy="45" r="16" fill="#44403c" stroke="#d6d3d1" strokeWidth="1.5" />
+        <path d="M82 85Q100 65 118 85" fill="#292524" stroke="#f97316" strokeWidth="2" />
+        <line x1="100" y1="45" x2="100" y2="70" stroke="#e7e5e4" strokeWidth="2" />
+        <circle cx="95" cy="42" r="2.5" fill="#f97316" />
+        <circle cx="105" cy="42" r="2.5" fill="#f97316" />
+        <line x1="60" y1="20" x2="85" y2="60" stroke="#f59e0b" strokeWidth="1" strokeOpacity="0.4" />
+        <line x1="140" y1="20" x2="115" y2="60" stroke="#f59e0b" strokeWidth="1" strokeOpacity="0.4" />
+      </svg>
+    ),
+  },
+];
+
+// --- Error Boundary ---
+
+interface ErrorBoundaryProps {
+  children: React.ReactNode;
+}
+
+interface ErrorBoundaryState {
+  hasError: boolean;
+  error?: Error;
+}
+
+class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoundaryState> {
+  constructor(props: ErrorBoundaryProps) {
+    super(props);
+    this.state = { hasError: false };
+  }
+
+  static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+    return { hasError: true, error };
+  }
+
+  componentDidCatch(error: Error, errorInfo: React.ErrorInfo) {
+    console.error('ErrorBoundary caught rendering error:', error, errorInfo);
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="flex h-screen w-screen items-center justify-center bg-[#131314] text-[#e3e3e3] p-6">
+          <div className="max-w-md w-full bg-[#1e1f20] border border-[#2d2f31] rounded-2xl p-6 text-center shadow-2xl">
+            <div className="w-12 h-12 rounded-full bg-red-500/10 text-red-400 mx-auto flex items-center justify-center mb-4">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <circle cx="12" cy="12" r="10" />
+                <line x1="12" y1="8" x2="12" y2="12" />
+                <line x1="12" y1="16" x2="12.01" y2="16" />
+              </svg>
+            </div>
+            <h2 className="text-lg font-semibold text-[#e3e3e3] mb-2">Something went wrong</h2>
+            <p className="text-sm text-[#9aa0a6] mb-6">The interface encountered an unexpected rendering error. You can reload or reset below.</p>
+            <div className="flex gap-3 justify-center">
+              <button
+                onClick={() => this.setState({ hasError: false })}
+                className="px-4 py-2 rounded-lg bg-[#282a2c] hover:bg-[#333538] text-sm font-medium text-[#e3e3e3] transition-colors"
+              >
+                Try Again
+              </button>
+              <button
+                onClick={() => window.location.reload()}
+                className="px-4 py-2 rounded-lg bg-[#e3e3e3] hover:bg-white text-sm font-medium text-[#131314] transition-colors"
+              >
+                Reload Window
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+// --- Landing Page Helpers ---
+
+function CopyButton({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);
   return (
-    <button className="ed-install-copy" onClick={() => {
-      navigator.clipboard.writeText(text).then(() => {
-        setCopied(true);
-        setTimeout(() => setCopied(false), 2000);
-      }).catch(() => {});
-    }}>
+    <button
+      className="ed-install-copy"
+      onClick={() => {
+        navigator.clipboard.writeText(text).then(() => {
+          setCopied(true);
+          setTimeout(() => setCopied(false), 2000);
+        }).catch(() => {});
+      }}
+    >
       {copied ? 'Copied' : 'Copy'}
     </button>
   );
 }
 
 function InstallBlock() {
-  const [tab, setTab] = useState('npm');
+  const [tab, setTab] = useState<'npm' | 'dev'>('npm');
   const npmCmd = 'npm install -g hysa-code';
   const devCmds = [
     'git clone https://github.com/klbmou/hysa-code',
@@ -84,78 +423,28 @@ function InstallBlock() {
   );
 }
 
-function CustomDropdown({ options, value, onChange }) {
-  const [isOpen, setIsOpen] = useState(false);
-  const ref = useRef(null);
-  useEffect(() => {
-    const handler = (e) => {
-      if (ref.current && !ref.current.contains(e.target)) setIsOpen(false);
-    };
-    document.addEventListener('mousedown', handler);
-    return () => document.removeEventListener('mousedown', handler);
-  }, []);
-  return (
-    <div className={`custom-dropdown${isOpen ? ' open' : ''}`} ref={ref}>
-      <div className="custom-dropdown-selected" onClick={() => setIsOpen(o => !o)}>
-        {value}
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="6 9 12 15 18 9" /></svg>
-      </div>
-      {isOpen && (
-        <div className="custom-dropdown-options">
-          {options.map(opt => (
-            <div key={opt} className={`custom-dropdown-option${opt === value ? ' active' : ''}`} onClick={() => { onChange(opt); setIsOpen(false); }}>
-              {opt}
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function TypewriterText({ text, speed = 24 }) {
-  const [displayed, setDisplayed] = useState('');
-  const idx = useRef(0);
-  useEffect(() => {
-    idx.current = 0;
-    setDisplayed('');
-    const timer = setInterval(() => {
-      idx.current += 1;
-      setDisplayed(text.slice(0, idx.current));
-      if (idx.current >= text.length) clearInterval(timer);
-    }, speed);
-    return () => clearInterval(timer);
-  }, [text, speed]);
-  const done = displayed.length >= text.length;
-  return <span>{displayed}{!done && <span className="typewriter-cursor" />}</span>;
-}
-
-function FileChip({ file, onRemove }) {
+function FileChip({ file, onRemove }: { file: AttachedFile; onRemove: () => void }) {
   const kb = (file.size / 1024).toFixed(1);
   return (
-    <span className="file-chip">
-      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /></svg>
-      {file.name} <span style={{ opacity: 0.6 }}>({kb} KB)</span>
-      <button className="file-chip-remove" onClick={onRemove} title="Remove">
-        <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
+    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#282a2c] text-xs text-[#e3e3e3] border border-[#37393b]">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+        <polyline points="14 2 14 8 20 8" />
+      </svg>
+      <span className="max-w-[120px] truncate">{file.name}</span>
+      <span className="text-[#9aa0a6]">({kb} KB)</span>
+      <button className="text-[#9aa0a6] hover:text-[#e3e3e3] ml-0.5" onClick={onRemove} title="Remove">
+        <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+          <line x1="18" y1="6" x2="6" y2="18" />
+          <line x1="6" y1="6" x2="18" y2="18" />
+        </svg>
       </button>
     </span>
   );
 }
 
 
-function BouncingArrow() {
-  return (
-    <div className="bouncing-arrow">
-      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <line x1="12" y1="5" x2="12" y2="19"></line>
-        <polyline points="19 12 12 19 5 12"></polyline>
-      </svg>
-    </div>
-  );
-}
-
-function FadeInSection({ children, id, className }: { children: React.ReactNode, id: string, className?: string }) {
+function FadeInSection({ children, id, className }: { children: React.ReactNode; id?: string; className?: string }) {
   const [isVisible, setVisible] = useState(false);
   const domRef = useRef<HTMLDivElement>(null);
 
@@ -184,192 +473,551 @@ function FadeInSection({ children, id, className }: { children: React.ReactNode,
   );
 }
 
-export default function App() {
-  const [view, setView] = useState('chat');
-  const [theme, setTheme] = useState(() => localStorage.getItem('theme') || 'light');
+// --- Sidebar Component ---
 
-  useEffect(() => {
-    if (theme === 'dark') {
-      document.documentElement.classList.add('dark-theme');
-      document.body.classList.add('dark-theme');
-    } else {
-      document.documentElement.classList.remove('dark-theme');
-      document.body.classList.remove('dark-theme');
-    }
-    localStorage.setItem('theme', theme);
-  }, [theme]);
+interface SidebarProps {
+  isCollapsed: boolean;
+  onToggleCollapse: () => void;
+  activeTab: 'chat' | 'images';
+  onTabChange: (tab: 'chat' | 'images') => void;
+  sessions: ChatSession[];
+  currentSessionId: string;
+  onSelectSession: (id: string) => void;
+  onNewChat: () => void;
+  onDeleteSession: (id: string, e: React.MouseEvent) => void;
+  onOpenSettings: () => void;
+  onOpenCompanion: () => void;
+  workspace: { path: string; name: string };
+  onPickWorkspace: () => void;
+}
 
-  const toggleTheme = () => setTheme(prev => prev === 'light' ? 'dark' : 'light');
-
-  useEffect(() => {
-    const handleHash = () => setView(window.location.hash === '#/chat' ? 'chat' : 'landing');
-    window.addEventListener('hashchange', handleHash);
-    handleHash();
-    return () => window.removeEventListener('hashchange', handleHash);
-  }, []);
-
-  const navigateToChat = () => { window.location.hash = '#/chat'; };
-  const scrollToSection = (id) => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' });
-
-  if (view === 'chat') {
-    return <ChatView onBack={() => { window.location.hash = '#/'; }} theme={theme} toggleTheme={toggleTheme} />;
+function Sidebar({
+  isCollapsed,
+  onToggleCollapse,
+  activeTab,
+  onTabChange,
+  sessions,
+  currentSessionId,
+  onSelectSession,
+  onNewChat,
+  onDeleteSession,
+  onOpenSettings,
+  onOpenCompanion,
+  workspace,
+  onPickWorkspace,
+}: SidebarProps) {
+  if (isCollapsed) {
+    return (
+      <aside className="w-16 min-w-[4rem] bg-[#1e1f20] border-r border-[#2d2f31] flex flex-col justify-between items-center py-4 select-none h-full transition-all duration-200">
+        <div className="flex flex-col items-center gap-4 w-full px-2">
+          <button
+            onClick={onToggleCollapse}
+            className="p-2 rounded-lg text-[#9aa0a6] hover:text-[#e3e3e3] hover:bg-[#282a2c] transition-colors"
+            title="Expand sidebar"
+          >
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
+              <line x1="9" y1="3" x2="9" y2="21" />
+            </svg>
+          </button>
+          <button
+            onClick={onPickWorkspace}
+            className="p-2 rounded-lg text-[#9aa0a6] hover:text-[#e3e3e3] hover:bg-[#282a2c] transition-colors"
+            title={`Active Workspace: ${workspace.path || 'Select folder'}`}
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-amber-400">
+              <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+            </svg>
+          </button>
+          <button
+            onClick={onNewChat}
+            className="p-2.5 rounded-xl bg-[#282a2c] hover:bg-[#333538] text-[#e3e3e3] transition-colors border border-[#37393b]"
+            title="New Chat"
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+              <line x1="12" y1="5" x2="12" y2="19" />
+              <line x1="5" y1="12" x2="19" y2="12" />
+            </svg>
+          </button>
+          <div className="w-8 h-px bg-[#2d2f31] my-1" />
+          <button
+            onClick={() => onTabChange('chat')}
+            className={`p-2 rounded-lg transition-colors ${
+              activeTab === 'chat'
+                ? 'bg-[#282a2c] text-[#e3e3e3]'
+                : 'text-[#9aa0a6] hover:text-[#e3e3e3] hover:bg-[#282a2c]'
+            }`}
+            title="Chat"
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+            </svg>
+          </button>
+          <button
+            onClick={() => onTabChange('images')}
+            className={`p-2 rounded-lg transition-colors ${
+              activeTab === 'images'
+                ? 'bg-[#282a2c] text-[#e3e3e3]'
+                : 'text-[#9aa0a6] hover:text-[#e3e3e3] hover:bg-[#282a2c]'
+            }`}
+            title="Image Studio"
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
+              <circle cx="8.5" cy="8.5" r="1.5" />
+              <polyline points="21 15 16 10 5 21" />
+            </svg>
+          </button>
+          <button
+            onClick={onOpenCompanion}
+            className="p-2 rounded-lg text-[#9aa0a6] hover:text-[#e3e3e3] hover:bg-[#282a2c] transition-colors"
+            title="Nagham Companion"
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M12 3l1.9 5.7L19.6 10l-5.7 1.9L12 17.6l-1.9-5.7L4.4 10l5.7-1.9z" />
+            </svg>
+          </button>
+        </div>
+        <div className="flex flex-col items-center gap-2 w-full px-2">
+          <button
+            onClick={onOpenSettings}
+            className="p-2 rounded-lg text-[#9aa0a6] hover:text-[#e3e3e3] hover:bg-[#282a2c] transition-colors"
+            title="Settings"
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <circle cx="12" cy="12" r="3" />
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" />
+            </svg>
+          </button>
+        </div>
+      </aside>
+    );
   }
 
   return (
-    <div>
-      <nav className="ed-nav">
-        <span className="ed-nav-brand">HYSA Code</span>
-        <ul className="ed-nav-links" style={{ display: 'flex', alignItems: 'center', gap: '1.25rem', flexWrap: 'nowrap', fontSize: '0.9rem', margin: 0, padding: 0, listStyle: 'none' }}>
-          <li><button onClick={() => scrollToSection('workflow')}>How it works</button></li>
-          <li><button onClick={() => scrollToSection('features')}>Features</button></li>
-          <li><button onClick={() => scrollToSection('cli')}>CLI</button></li>
-          <li><button onClick={() => scrollToSection('install')}>Install</button></li>
-          <li><a href="https://github.com/klbmou/hysa-code" target="_blank" rel="noopener noreferrer">GitHub</a></li>
-        </ul>
-        <button style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', display: 'flex', alignItems: 'center', marginRight: '1rem' }} onClick={toggleTheme} title="Toggle theme">
-          {theme === 'light'
-            ? <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" /></svg>
-            : <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="5" /><line x1="12" y1="1" x2="12" y2="3" /><line x1="12" y1="21" x2="12" y2="23" /></svg>
-          }
-        </button>
-        <button className="ed-nav-cta" onClick={navigateToChat}>Launch Chat</button>
-      </nav>
-      <div className="snap-container">
-        <div id="hero" className="section ed-section snap-section" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center' }}>
-          <p className="ed-eyebrow hero-blur-in">HYSA Code v1.0.0</p>
-          <h1 className="ed-heading hero-blur-in-delay-1">An AI coding<br />assistant that<br />edits your files.</h1>
-          <p className="ed-body hero-blur-in-delay-2" style={{ marginTop: '1rem' }}>Chat with your codebase from the terminal or browser. HYSA reads files, proposes changes, and writes edits -- all with your approval.</p>
-          <div className="ed-separator hero-blur-in-delay-2" />
-          <div className="ed-cta-row hero-blur-in-delay-3">
-            <button className="ed-cta" onClick={navigateToChat}>Launch Chat</button>
-            <a className="ed-cta-ghost" href="https://github.com/klbmou/hysa-code" target="_blank" rel="noopener noreferrer">View on GitHub &rarr;</a>
+    <aside className="w-64 min-w-[16rem] bg-[#1e1f20] border-r border-[#2d2f31] flex flex-col justify-between select-none h-full transition-all duration-200">
+      {/* Header */}
+      <div className="p-4 pb-2 border-b border-[#2d2f31]/50">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <span className="font-semibold text-lg tracking-tight text-[#e3e3e3]">HYSA</span>
+            <span className="text-[10px] uppercase font-bold tracking-widest px-1.5 py-0.5 rounded bg-[#282a2c] text-[#9aa0a6] border border-[#37393b]">AI</span>
           </div>
+          <button
+            onClick={onToggleCollapse}
+            className="p-1.5 rounded-lg text-[#9aa0a6] hover:text-[#e3e3e3] hover:bg-[#282a2c] transition-colors"
+            title="Collapse sidebar"
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
+              <line x1="9" y1="3" x2="9" y2="21" />
+            </svg>
+          </button>
         </div>
-        <BouncingArrow />
-        <FadeInSection id="workflow" className="section ed-section snap-section">
-          <p className="ed-eyebrow">Workflow</p>
-          <h2 className="ed-heading ed-heading-wide">A workflow built for<br />real project work.</h2>
-          <div className="ed-workflow">
-            {WORKFLOW.map(step => (
-              <div key={step.num} className="ed-workflow-step">
-                <span className="ed-workflow-num">{step.num}</span>
-                <div><h3 className="ed-workflow-title">{step.title}</h3><p className="ed-workflow-desc">{step.desc}</p></div>
+
+        {/* Active Workspace Selector */}
+        <div className="mt-3 p-2 rounded-xl bg-[#282a2c]/60 border border-[#37393b] flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 overflow-hidden min-w-0">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className={`flex-shrink-0 ${workspace.path ? 'text-amber-400' : 'text-amber-300'}`}>
+              <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+            </svg>
+            <div className="overflow-hidden min-w-0">
+              <div className="text-[9px] text-neutral-400 font-mono leading-none tracking-wider uppercase">Workspace</div>
+              <div className={`text-xs font-mono truncate mt-0.5 ${workspace.path ? 'text-neutral-200' : 'text-neutral-400 italic'}`} title={workspace.path || 'No Workspace Selected — Click Open to choose a project folder'}>
+                {workspace.path ? workspace.name : 'No Workspace Selected'}
               </div>
-            ))}
+            </div>
           </div>
-        </FadeInSection>
-        <BouncingArrow />
-        <FadeInSection id="features" className="section ed-section snap-section">
-          <p className="ed-eyebrow">Features</p>
-          <h2 className="ed-heading ed-heading-wide">Everything you need<br />for AI-assisted<br />development.</h2>
-          <div className="ed-feature-grid">
-            {FEATURES.map((f, i) => (
-              <div key={i} className="ed-feature-item">
-                <p className="ed-feature-title">{f.title}</p>
-                <p className="ed-feature-desc">{f.desc}</p>
-              </div>
-            ))}
-          </div>
-        </FadeInSection>
-        <BouncingArrow />
-        <FadeInSection id="cli" className="section ed-section snap-section">
-          <p className="ed-eyebrow">CLI</p>
-          <h2 className="ed-heading ed-heading-wide">Terminal-first<br />when you need it.</h2>
-          <div className="ed-command-list">
-            {COMMANDS.map(c => (
-              <div key={c.cmd} className="ed-command-item">
-                <code className="ed-command-code">{c.cmd}</code>
-                <span className="ed-command-desc">{c.desc}</span>
-              </div>
-            ))}
-          </div>
-        </FadeInSection>
-        <BouncingArrow />
-        <FadeInSection id="install" className="section ed-section snap-section">
-          <p className="ed-eyebrow">Install</p>
-          <h2 className="ed-heading ed-heading-wide">Get started in<br />one command.</h2>
-          <InstallBlock />
-        </FadeInSection>
+          <button
+            type="button"
+            onClick={onPickWorkspace}
+            className="px-2.5 py-1 rounded-lg bg-[#1e1f20] hover:bg-[#333538] border border-[#37393b] text-xs font-mono font-medium text-neutral-200 hover:text-white transition cursor-pointer flex-shrink-0"
+            title="Open native Windows folder picker"
+          >
+            Open
+          </button>
+        </div>
+
+        {/* + New Chat Action */}
+        <button
+          onClick={onNewChat}
+          className="w-full mt-2 flex items-center gap-2.5 px-3.5 py-2 rounded-xl bg-[#282a2c] hover:bg-[#333538] text-[#e3e3e3] text-sm font-medium transition-colors border border-[#37393b]"
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+            <line x1="12" y1="5" x2="12" y2="19" />
+            <line x1="5" y1="12" x2="19" y2="12" />
+          </svg>
+          <span>New Chat</span>
+        </button>
       </div>
-      <footer className="ed-footer" style={{ borderTop: '1px solid #E0E0E0' }}>
-        <p>HYSA Code -- open-source AI coding assistant &middot; MIT licensed</p>
-      </footer>
-    </div>
+
+      {/* Navigation Switchers */}
+      <div className="px-3 pt-3 space-y-1">
+        <button
+          onClick={() => onTabChange('chat')}
+          className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm transition-colors ${
+            activeTab === 'chat'
+              ? 'bg-[#282a2c] text-[#e3e3e3] font-medium'
+              : 'text-[#9aa0a6] hover:text-[#e3e3e3] hover:bg-[#252729]'
+          }`}
+        >
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+          </svg>
+          <span>Chat</span>
+        </button>
+        <button
+          onClick={() => onTabChange('images')}
+          className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm transition-colors ${
+            activeTab === 'images'
+              ? 'bg-[#282a2c] text-[#e3e3e3] font-medium'
+              : 'text-[#9aa0a6] hover:text-[#e3e3e3] hover:bg-[#252729]'
+          }`}
+        >
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+            <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
+            <circle cx="8.5" cy="8.5" r="1.5" />
+            <polyline points="21 15 16 10 5 21" />
+          </svg>
+          <span>Images</span>
+          <span className="ml-auto text-[10px] px-1.5 py-0.2 rounded bg-indigo-900/50 text-indigo-300 font-normal">Studio</span>
+        </button>
+        <button
+          onClick={onOpenCompanion}
+          className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm transition-colors text-[#9aa0a6] hover:text-[#e3e3e3] hover:bg-[#252729]"
+        >
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+            <path d="M12 3l1.9 5.7L19.6 10l-5.7 1.9L12 17.6l-1.9-5.7L4.4 10l5.7-1.9z" />
+          </svg>
+          <span>Nagham</span>
+          <span className="ml-auto text-[10px] px-1.5 py-0.2 rounded bg-purple-900/50 text-purple-300 font-normal">Companion</span>
+        </button>
+      </div>
+
+      {/* Session List */}
+      <div className="flex-1 overflow-y-auto px-3 py-3 space-y-1">
+        <div className="px-3 py-1 text-[11px] font-medium uppercase tracking-wider text-[#9aa0a6]">Recent Chats</div>
+        {sessions.length === 0 ? (
+          <div className="px-3 py-2 text-xs text-[#9aa0a6]/60 italic">No recent chats</div>
+        ) : (
+          sessions.map(s => {
+            const isActive = s.id === currentSessionId;
+            return (
+              <div
+                key={s.id}
+                onClick={() => onSelectSession(s.id)}
+                className={`group w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs transition-colors cursor-pointer ${
+                  isActive
+                    ? 'bg-[#282a2c] text-[#e3e3e3] font-medium'
+                    : 'text-[#9aa0a6] hover:text-[#e3e3e3] hover:bg-[#252729]'
+                }`}
+              >
+                <div className="flex items-center gap-2 truncate flex-1 mr-2">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="flex-shrink-0 opacity-70">
+                    <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+                  </svg>
+                  <span className="truncate">{s.title || 'New Conversation'}</span>
+                </div>
+                {sessions.length > 1 && (
+                  <button
+                    onClick={e => onDeleteSession(s.id, e)}
+                    className="opacity-0 group-hover:opacity-100 text-[#9aa0a6] hover:text-red-400 p-0.5 rounded transition-opacity"
+                    title="Delete session"
+                  >
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <line x1="18" y1="6" x2="6" y2="18" />
+                      <line x1="6" y1="6" x2="18" y2="18" />
+                    </svg>
+                  </button>
+                )}
+              </div>
+            );
+          })
+        )}
+      </div>
+
+      {/* Pinned Footer */}
+      <div className="p-3 border-t border-[#2d2f31] flex flex-col gap-2">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-full bg-[#37393b] flex items-center justify-center font-semibold text-sm text-[#e3e3e3] border border-[#444746]">
+              H
+            </div>
+            <div className="flex flex-col">
+              <span className="text-xs font-medium text-[#e3e3e3]">HYSA User</span>
+              <span className="text-[10px] text-[#9aa0a6]">Workspace Active</span>
+            </div>
+          </div>
+          <button
+            onClick={onOpenSettings}
+            className="p-2 rounded-lg text-[#9aa0a6] hover:text-[#e3e3e3] hover:bg-[#282a2c] transition-colors"
+            title="Open Settings"
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <circle cx="12" cy="12" r="3" />
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" />
+            </svg>
+          </button>
+        </div>
+        <a
+          href="/api/desktop/download"
+          download="HYSA.exe"
+          className="flex items-center justify-center gap-2 w-full py-1.5 px-2 rounded-lg bg-[#282a2c] hover:bg-[#333538] border border-[#37393b] text-xs font-mono text-neutral-300 hover:text-white transition select-none cursor-pointer"
+          title="Download standalone Windows .exe"
+        >
+          <svg className="w-3.5 h-3.5 text-neutral-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+          </svg>
+          Download Desktop App (.exe)
+        </a>
+      </div>
+    </aside>
   );
 }
 
-function ChatView({ onBack, theme, toggleTheme }) {
-  const [messages, setRawMessages] = useState([makeInitMessage(true)]);
-  const setMessages = useCallback((updater: any) => {
-    setRawMessages((prev: any) => {
-      const next = typeof updater === 'function' ? updater(prev) : updater;
-      return next.filter((msg: any) => {
-        if (!msg || typeof msg.content !== 'string') return true;
-        const c = msg.content.trim();
-        if (c === '< >' || c === '<>' || c === '&lt; &gt;' || c === '&lt;&gt;') return false;
-        return true;
-      });
-    });
-  }, []);
-  const [input, setInput] = useState('');
-  const [isTyping, setIsTyping] = useState(false);
-  const [attachedFiles, setAttachedFiles] = useState([]);
-  const [isSidebarOpen, setIsSidebarOpen] = useState(true);
-  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-  const [model, setModel] = useState(() => localStorage.getItem('aiModel') || 'Dolphin 3');
-  const [ollamaUrl, setOllamaUrl] = useState(() => localStorage.getItem('ollamaUrl') || 'http://localhost:11434');
-  const [apiKey, setApiKey] = useState(() => localStorage.getItem('apiKey') || '');
-  const [history, setHistory] = useState(() => {
-    try {
-      const saved = localStorage.getItem('chatSessions');
-      if (saved) return JSON.parse(saved);
-    } catch {}
-    return [
-      { id: '1', title: 'Refactor LandingPage.tsx', messages: [makeInitMessage()] },
-      { id: '2', title: 'Debug memory leak', messages: [makeInitMessage()] },
-    ];
-  });
-  const [isListening, setIsListening] = useState(false);
-  const recognitionRef = useRef(null);
-  const fileInputRef = useRef(null);
-  const endRef = useRef(null);
+// --- Images & Templates Studio View ---
 
-  useEffect(() => { localStorage.setItem('aiModel', model); }, [model]);
-  useEffect(() => { localStorage.setItem('ollamaUrl', ollamaUrl); }, [ollamaUrl]);
-  useEffect(() => { localStorage.setItem('apiKey', apiKey); }, [apiKey]);
+interface ImagesStudioViewProps {
+  onUsePrompt: (prompt: string) => void;
+  theme: string;
+  toggleTheme: () => void;
+}
+
+function ImagesStudioView({
+  onUsePrompt,
+  theme,
+  toggleTheme,
+}: ImagesStudioViewProps) {
+  const isDark = theme === 'dark';
+
+  return (
+    <main className="flex-1 flex flex-col h-full overflow-hidden bg-[#131314]">
+      {/* Studio Header */}
+      <header className="h-14 border-b border-[#2d2f31] flex items-center justify-between px-6 bg-[#1e1f20] text-[#e3e3e3] select-none">
+        <div className="flex items-center gap-3">
+          <span className="font-semibold text-base">Image Studio</span>
+          <span className="text-xs text-[#9aa0a6] hidden sm:inline">&mdash; Generation templates & visual prompts</span>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={toggleTheme}
+            className="p-2 rounded-lg text-[#9aa0a6] hover:text-[#e3e3e3] hover:bg-[#252729] transition-colors"
+            title="Toggle theme"
+          >
+            {isDark ? (
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+              </svg>
+            ) : (
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <circle cx="12" cy="12" r="5" />
+                <line x1="12" y1="1" x2="12" y2="3" />
+                <line x1="12" y1="21" x2="12" y2="23" />
+              </svg>
+            )}
+          </button>
+        </div>
+      </header>
+
+      {/* Studio Gallery Scroll Area */}
+      <div className="flex-1 overflow-y-auto p-6 md:p-8 max-w-6xl w-full mx-auto">
+        <div className="mb-6">
+          <h1 className="text-xl md:text-2xl font-bold text-[#e3e3e3]">Visual Studio & Creative Templates</h1>
+          <p className="text-sm text-[#9aa0a6] mt-1">Explore high-fidelity generation templates. Load any prompt into HYSA Chat with one click.</p>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+          {IMAGE_TEMPLATES.map(t => (
+            <div
+              key={t.id}
+              className="bg-[#1e1f20] border border-[#2d2f31] rounded-2xl overflow-hidden hover:border-[#444746] transition-all flex flex-col group shadow-lg"
+            >
+              {/* Visual Preview */}
+              <div className={`w-full h-44 bg-gradient-to-br ${t.gradient} p-3 flex items-center justify-center relative overflow-hidden`}>
+                <div className="w-full h-full transform group-hover:scale-105 transition-transform duration-300">
+                  {t.svgIcon}
+                </div>
+                <span
+                  className="absolute top-3 left-3 text-[10px] font-semibold tracking-wider uppercase px-2.5 py-1 rounded-full bg-[#131314]/80 text-[#e3e3e3] border border-white/10 backdrop-blur-sm"
+                  style={{ color: t.accent }}
+                >
+                  {t.category}
+                </span>
+              </div>
+
+              {/* Card Body */}
+              <div className="p-4 flex-1 flex flex-col justify-between">
+                <div>
+                  <h3 className="text-sm font-semibold text-[#e3e3e3] mb-2">{t.title}</h3>
+                  <div className="bg-[#131314] p-3 rounded-xl border border-[#2d2f31] text-xs font-mono text-[#9aa0a6] leading-relaxed line-clamp-3">
+                    {t.prompt}
+                  </div>
+                </div>
+
+                {/* Use Prompt Button */}
+                <div className="mt-4 pt-3 border-t border-[#2d2f31]/60 flex items-center justify-between">
+                  <span className="text-[11px] text-[#9aa0a6]/60">9Router Routed</span>
+                  <button
+                    onClick={() => onUsePrompt(t.prompt)}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#282a2c] hover:bg-[#333538] text-xs font-medium text-[#e3e3e3] hover:text-white transition-colors border border-[#37393b]"
+                  >
+                    <span>Use Prompt</span>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <line x1="5" y1="12" x2="19" y2="12" />
+                      <polyline points="12 5 19 12 12 19" />
+                    </svg>
+                  </button>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </main>
+  );
+}
+
+// --- Main Chat Area Component ---
+
+interface MainChatAreaProps {
+  messages: ChatMessage[];
+  onSendMessage: (text: string, files: AttachedFile[]) => Promise<void>;
+  isTyping: boolean;
+  pipelineStage: string | null;
+  sessionTitle: string;
+  theme: string;
+  toggleTheme: () => void;
+  input: string;
+  setInput: (val: string) => void;
+  selectedModel: HysaModel;
+  onSelectModel: (model: HysaModel) => void;
+  onResolveAction?: (actionId: string, approved: boolean) => Promise<void>;
+  resolvingActionIds?: Set<string>;
+  onExecuteAgentPlan?: (
+    assistantId: string,
+    planId: string,
+    planHash: string,
+    approvedActionIds: string[],
+    rejectedActionIds: string[]
+  ) => Promise<AgentActionResult[]>;
+  onRunMultiStep?: (assistantId: string, task: string) => Promise<void>;
+  yoloMode: boolean;
+  onToggleYolo: (enabled: boolean) => void;
+  workspace: { path: string; name: string };
+  onPickWorkspace: () => void;
+}
+
+const PIPELINE_STAGE_LABELS: Record<string, string> = {
+  extracting: 'Extracting search query...',
+  searching: 'Searching the web...',
+  synthesizing: 'Synthesizing sources...',
+  planning: 'Planning...',
+  refining: 'Refining & Verifying...',
+  complete: '',
+};
+
+function MainChatArea({
+  messages,
+  onSendMessage,
+  isTyping,
+  pipelineStage,
+  sessionTitle,
+  theme,
+  toggleTheme,
+  input,
+  setInput,
+  selectedModel,
+  onSelectModel,
+  onResolveAction,
+  resolvingActionIds,
+  onExecuteAgentPlan,
+  onRunMultiStep,
+  yoloMode,
+  onToggleYolo,
+  workspace,
+  onPickWorkspace,
+}: MainChatAreaProps) {
+  const [attachedFiles, setAttachedFiles] = useState<AttachedFile[]>([]);
+  const [isListening, setIsListening] = useState(false);
+  const [isModelMenuOpen, setIsModelMenuOpen] = useState(false);
+  const modelMenuRef = useRef<HTMLDivElement>(null);
+  const recognitionRef = useRef<any>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const endRef = useRef<HTMLDivElement>(null);
+  const isDark = theme === 'dark';
+
+  // Close model menu when clicking outside
   useEffect(() => {
-    try { localStorage.setItem('chatSessions', JSON.stringify(history)); } catch {}
-  }, [history]);
-  useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages, isTyping]);
+    function handleClickOutside(e: MouseEvent) {
+      if (modelMenuRef.current && !modelMenuRef.current.contains(e.target as Node)) {
+        setIsModelMenuOpen(false);
+      }
+    }
+    if (isModelMenuOpen) {
+      document.addEventListener('mousedown', handleClickOutside);
+    }
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+    };
+  }, [isModelMenuOpen]);
+
+  // Auto-resize textarea dynamically
+  useEffect(() => {
+    if (textareaRef.current) {
+      textareaRef.current.style.height = 'auto';
+      const newHeight = Math.min(textareaRef.current.scrollHeight, 180);
+      textareaRef.current.style.height = `${newHeight}px`;
+    }
+  }, [input]);
+
+  // Auto-scroll to latest message
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages, isTyping]);
 
   const handleFileChange = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
-    const processed = await Promise.all(files.map(async f => {
-      if (f.type.startsWith('image/')) {
-        return new Promise<AttachedFile>((resolve) => {
-          const reader = new FileReader();
-          reader.onload = (ev) => resolve({ name: f.name, size: f.size, type: f.type, dataUrl: ev.target?.result as string });
-          reader.readAsDataURL(f);
-        });
-      }
-      return { name: f.name, size: f.size, type: f.type };
-    }));
+    const processed: AttachedFile[] = await Promise.all(
+      files.map(async f => {
+        if (f.type.startsWith('image/')) {
+          return new Promise<AttachedFile>(resolve => {
+            const reader = new FileReader();
+            reader.onload = ev => {
+              const dataUrl = ev.target?.result as string;
+              const base64 = dataUrl && dataUrl.includes(',') ? dataUrl.split(',')[1] : (dataUrl || undefined);
+              resolve({
+                name: f.name,
+                size: f.size,
+                type: f.type,
+                dataUrl,
+                base64,
+              });
+            };
+            reader.readAsDataURL(f);
+          });
+        }
+        return { name: f.name, size: f.size, type: f.type };
+      })
+    );
     setAttachedFiles(prev => [...prev, ...processed]);
     if (fileInputRef.current) fileInputRef.current.value = '';
   }, []);
 
-  const removeFile = useCallback((idx) => {
+  const removeFile = useCallback((idx: number) => {
     setAttachedFiles(prev => prev.filter((_, i) => i !== idx));
   }, []);
 
-  const [voiceError, setVoiceError] = useState('');
-
   const handleVoiceToggle = useCallback(async () => {
-    try { await navigator.mediaDevices.getUserMedia({ audio: true }); } catch (e) { setVoiceError('Microphone permission denied.'); setTimeout(() => setVoiceError(''), 3000); return; }
+    try {
+      await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch {
+      setIsListening(false);
+      return;
+    }
     const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
     if (!SR) {
-      setVoiceError('Voice input requires Chrome or Edge.');
-      setTimeout(() => setVoiceError(''), 3000);
+      setIsListening(false);
       return;
     }
     if (isListening) {
@@ -384,202 +1032,1221 @@ function ChatView({ onBack, theme, toggleTheme }) {
     recognition.continuous = false;
     const base = input;
     recognition.onresult = (e: any) => {
-      const transcript = Array.from(e.results as SpeechRecognitionResultList)
-        .map((r: SpeechRecognitionResult) => r[0].transcript)
+      const transcript = Array.from(e.results as any[])
+        .map((r: any) => r[0].transcript)
         .join('');
-      setInput(base + transcript);
+      setInput(base ? `${base} ${transcript}` : transcript);
     };
     recognition.onend = () => setIsListening(false);
-    recognition.onerror = (e: any) => {
-      setIsListening(false);
-      if (e.error === 'not-allowed' || e.error === 'permission-denied') {
-        setVoiceError('Microphone access denied.');
-      } else if (e.error !== 'no-speech') {
-        setVoiceError('Voice recognition error. Try again.');
-      }
-      setTimeout(() => setVoiceError(''), 3000);
-    };
+    recognition.onerror = () => setIsListening(false);
     try {
       recognition.start();
       setIsListening(true);
-    } catch (err: any) {
+    } catch {
       setIsListening(false);
-      if (err.name === 'NotAllowedError') {
-        setVoiceError('Microphone permission denied.');
-      } else {
-        setVoiceError('Could not start voice input.');
-      }
-      setTimeout(() => setVoiceError(''), 3000);
     }
-  }, [isListening, input]);
+  }, [isListening, input, setInput]);
 
-  const handleQuickAction = useCallback((action) => {
-    const map = {
-      'Fix Errors': 'Fix all current errors in the project.',
-      'Generate Commit': 'Generate a descriptive commit message for my staged changes.',
-      'Explain Code': 'Explain how this codebase works at a high level.',
-      'Run Tests': 'Run the test suite and summarize the results.',
-    };
-    setInput(map[action] || action);
-  }, []);
-
-  const startNewChat = useCallback(() => {
-    const title = messages.find(m => m.role === 'user')?.content?.slice(0, 45) || 'Untitled session';
-    if (messages.length > 1) {
-      setHistory(prev => [{ id: String(Date.now()), title, messages }, ...prev].slice(0, 30));
-    }
-    setMessages([makeInitMessage(true)]);
-    setAttachedFiles([]);
-    setInput('');
-  }, [messages]);
-
-  const restoreSession = useCallback((session) => {
-    setMessages(session.messages.length ? session.messages : [makeInitMessage()]);
-  }, []);
-
-  const deleteHistoryItem = useCallback((id, e) => {
-    e.stopPropagation();
-    setHistory(prev => prev.filter(h => h.id !== id));
-  }, []);
-
-  const handleSend = async (e) => {
-    e.preventDefault();
+  const handleSubmit = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
     if (!input.trim() && attachedFiles.length === 0) return;
-    const userMsg = { id: `u-${Date.now()}`, role: 'user', content: input, attachments: attachedFiles.length > 0 ? [...attachedFiles] : undefined };
-    const updated = [...messages, userMsg];
-    setMessages(updated);
+    if (isTyping) return;
+    const hasImage = attachedFiles.some(f => f.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp|svg)$/i.test(f.name));
+    const textToSend = input.trim() || (hasImage ? 'Analyze and describe this image directly.' : '');
+    const filesToSend = [...attachedFiles];
     setInput('');
     setAttachedFiles([]);
+    if (textareaRef.current) {
+      textareaRef.current.style.height = 'auto';
+    }
+    await onSendMessage(textToSend, filesToSend);
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      handleSubmit();
+    }
+  };
+
+  return (
+    <main className="flex-1 flex flex-col h-full overflow-hidden bg-[#131314]">
+      {/* Header - Strictly NO model dropdowns */}
+      <header className="h-14 border-b border-[#2d2f31] flex items-center justify-between px-6 bg-[#1e1f20] text-[#e3e3e3] select-none">
+        <div className="flex items-center gap-3">
+          <span className="font-semibold text-base truncate max-w-xs">{sessionTitle || 'HYSA Chat'}</span>
+          <span className="px-2.5 py-0.5 rounded-full text-xs font-mono font-medium bg-[#1e1f20] border border-[#2d2f31] text-[#e3e3e3] select-none tracking-wide">
+            {MODEL_LABELS[selectedModel] || 'HYSA 3.5 PRO'}
+          </span>
+          <button
+            type="button"
+            onClick={onPickWorkspace}
+            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-mono transition cursor-pointer max-w-[240px] truncate select-none ${
+              workspace.path
+                ? 'bg-[#282a2c] hover:bg-[#333538] border-[#37393b] text-neutral-300 hover:text-white'
+                : 'bg-amber-500/10 hover:bg-amber-500/20 border-amber-500/30 text-amber-300'
+            }`}
+            title={workspace.path ? `Active Workspace: ${workspace.path}\nClick to switch project folder` : 'No Workspace Selected — Click Open to choose a project folder'}
+          >
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className={`flex-shrink-0 ${workspace.path ? 'text-amber-400' : 'text-amber-300 animate-pulse'}`}>
+              <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+            </svg>
+            <span className="truncate">{workspace.path ? workspace.name : 'Open Folder'}</span>
+          </button>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <a
+            href="/api/desktop/download"
+            download="HYSA.exe"
+            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#242628] hover:bg-[#2f3134] border border-[#37393b] text-xs font-mono font-medium text-neutral-200 transition select-none cursor-pointer"
+            title="Download HYSA Desktop .exe"
+          >
+            <svg className="w-3.5 h-3.5 text-neutral-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+            </svg>
+            Download .exe
+          </a>
+          <button
+            onClick={toggleTheme}
+            className="p-2 rounded-lg text-[#9aa0a6] hover:text-[#e3e3e3] hover:bg-[#252729] transition-colors"
+            title="Toggle theme"
+          >
+            {isDark ? (
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+              </svg>
+            ) : (
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <circle cx="12" cy="12" r="5" />
+                <line x1="12" y1="1" x2="12" y2="3" />
+                <line x1="12" y1="21" x2="12" y2="23" />
+              </svg>
+            )}
+          </button>
+        </div>
+      </header>
+
+      {/* Message List */}
+      <div className="chat-viewport messages-container flex-1 overflow-y-auto px-4 py-6 max-w-4xl w-full mx-auto space-y-4">
+        {messages.length === 0 ? (
+          <div className="h-full min-h-[300px] flex flex-col items-center justify-center text-center px-4 select-none">
+            <div className="w-12 h-12 rounded-2xl bg-[#1e1f20] border border-[#2d2f31] flex items-center justify-center mb-4 text-[#e3e3e3] shadow-lg">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <polyline points="16 18 22 12 16 6" />
+                <polyline points="8 6 2 12 8 18" />
+              </svg>
+            </div>
+            <h2 className="text-base font-semibold text-[#e3e3e3] mb-1 tracking-wide">HYSA Frontier Engine</h2>
+            <p className="text-xs text-[#9aa0a6] max-w-md mb-6 leading-relaxed">
+              Sovereign assistant. Direct technical solutions, targeted diffs, zero slop.
+            </p>
+
+            {/* Quick starter suggestions - strictly rendered only when messages.length === 0 */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 w-full max-w-lg">
+              {[
+                { title: 'System Architecture', prompt: 'Explain the architecture and data flow of this project.' },
+                { title: 'Security & Errors', prompt: 'Audit error handling, edge cases, and security boundaries.' },
+                { title: 'Optimize Codebase', prompt: 'Review performance bottlenecks and recommend targeted refactors.' },
+              ].map((s, idx) => (
+                <button
+                  key={idx}
+                  type="button"
+                  onClick={() => setInput(s.prompt)}
+                  className="p-3 rounded-xl bg-[#1e1f20] hover:bg-[#252729] border border-[#2d2f31] hover:border-[#444746] text-left transition flex flex-col group cursor-pointer"
+                >
+                  <span className="text-xs font-mono font-medium text-[#e3e3e3] group-hover:text-white mb-1">{s.title}</span>
+                  <span className="text-[11px] text-[#9aa0a6] line-clamp-2 leading-relaxed">{s.prompt}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : (
+          messages
+            .filter(msg => {
+              const isStreamingPlaceholder = isTyping && msg.role === 'assistant' && msg.content === '';
+              if (isStreamingPlaceholder) return true;
+              return !isGhostContent(msg?.content);
+            })
+            .map(msg => (
+              <div key={msg.id} className="chat-message-fade-in w-full">
+                {pipelineStage && PIPELINE_STAGE_LABELS[pipelineStage] && (
+                  <div className="my-2 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#1e1f20] border border-amber-500/30 text-neutral-300 font-mono text-[11px] select-none shadow-sm">
+                    <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
+                    <span className="text-amber-300 font-semibold">{PIPELINE_STAGE_LABELS[pipelineStage]}</span>
+                  </div>
+                )}
+                <MessageBubble
+                  kind={msg.role === 'assistant' ? 'assistant' : 'user'}
+                  content={msg.content}
+                  streaming={isTyping && msg.role === 'assistant' && msg.content === ''}
+                  pipelineStage={pipelineStage}
+                  activitySteps={msg.activitySteps}
+                />
+                {msg.agentSteps && msg.agentSteps.length > 0 && (
+                  <div className="my-2 flex flex-wrap gap-1.5 font-mono text-[11px]">
+                    {msg.agentSteps.map((st, i) => (
+                      <div
+                        key={i}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#1e1f20] border border-[#2d2f31] text-neutral-300 select-none shadow-sm"
+                      >
+                        <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+                        <span className="text-neutral-400">Step {st.step}:</span>
+                        <span className="text-amber-300 font-semibold">{st.tool}</span>
+                        {st.args && (st.args.path || st.args.filePath || st.args.query) && (
+                          <span className="text-neutral-400 truncate max-w-[200px]">
+                            {st.args.path || st.args.filePath || `"${st.args.query}"`}
+                          </span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {msg.pendingAction && (
+                  <DiffViewer
+                    action={msg.pendingAction}
+                    onResolve={onResolveAction}
+                    isResolving={resolvingActionIds?.has(msg.pendingAction.actionId)}
+                  />
+                )}
+                {msg.agentPlan && msg.agentPlan.actions.length > 0 && (
+                  <ToolPlanPanel
+                    planId={msg.agentPlan.planId}
+                    planHash={msg.agentPlan.planHash}
+                    actions={msg.agentPlan.actions}
+                    hasBlockedActions={msg.agentPlan.hasBlockedActions}
+                    hasExecutableActions={msg.agentPlan.hasExecutableActions}
+                    onExecute={(planId, planHash, approved, rejected) =>
+                      onExecuteAgentPlan
+                        ? onExecuteAgentPlan(msg.id, planId, planHash, approved, rejected)
+                        : Promise.resolve([])
+                    }
+                  />
+                )}
+                {(msg.agentRun || (msg.agentPlan && msg.agentPlan.actions.length > 0)) && (
+                  <MultiStepPanel
+                    task={msg.agentTask || ''}
+                    running={msg.agentRun?.running ?? false}
+                    result={msg.agentRun?.result}
+                    error={msg.agentRun?.error}
+                    hasPlanActions={(msg.agentPlan?.actions.length ?? 0) > 0}
+                    onRun={() => onRunMultiStep && onRunMultiStep(msg.id, msg.agentTask || '')}
+                  />
+                )}
+                {msg.attachments && msg.attachments.length > 0 && (
+                  <div
+                    className={`mt-2 flex gap-2 flex-wrap ${
+                      msg.role === 'user' ? 'justify-end' : 'justify-start'
+                    }`}
+                  >
+                    {msg.attachments.map((f, i) => {
+                      if (f.type.startsWith('image/') && f.dataUrl) {
+                        return (
+                          <img
+                            key={i}
+                            src={f.dataUrl}
+                            alt={f.name}
+                            className="max-w-[200px] max-h-[200px] rounded-xl border border-[#2d2f31] object-cover shadow-sm"
+                          />
+                        );
+                      }
+                      return (
+                        <span
+                          key={i}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#1e1f20] text-xs text-[#e3e3e3] border border-[#2d2f31]"
+                        >
+                          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                            <polyline points="14 2 14 8 20 8" />
+                          </svg>
+                          {f.name}
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            ))
+        )}
+        <div ref={endRef} />
+      </div>
+
+      {/* Input Area - Centered max-w-4xl, auto-resizing textarea, paperclip, mic, send */}
+      <div className="p-4 w-full">
+        <div className="max-w-4xl w-full mx-auto">
+          {attachedFiles.length > 0 && (
+            <div className="flex flex-wrap gap-2 mb-2 px-1">
+              {attachedFiles.map((f, i) => (
+                <FileChip key={i} file={f} onRemove={() => removeFile(i)} />
+              ))}
+            </div>
+          )}
+
+          <div className="relative flex flex-col bg-[#1e1f20] border border-[#2d2f31] focus-within:border-[#444746] rounded-2xl p-3 shadow-xl transition-all">
+            {/* Auto-resizing multi-line textarea */}
+            <textarea
+              ref={textareaRef}
+              rows={1}
+              value={input}
+              onChange={e => setInput(e.target.value)}
+              onKeyDown={handleKeyDown}
+              placeholder={isListening ? 'Listening…' : 'Ask HYSA to help with your code…'}
+              className="w-full resize-none overflow-y-auto max-h-44 bg-transparent text-[#e3e3e3] placeholder-[#8e918f] focus:outline-none text-sm leading-relaxed px-1 py-0.5"
+            />
+
+            {/* Bottom action controls */}
+            <div className="flex items-center justify-between pt-2 mt-1 border-t border-[#252729]/60">
+              {/* Left Action: Paperclip Attachment & Model Selector Dropdown */}
+              <div className="flex items-center gap-2">
+                <input
+                  type="file"
+                  ref={fileInputRef}
+                  onChange={handleFileChange}
+                  multiple
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="p-1.5 rounded-lg text-[#9aa0a6] hover:text-[#e3e3e3] hover:bg-[#282a2c] transition-colors"
+                  title="Attach files or images"
+                >
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
+                  </svg>
+                </button>
+
+                {/* Interactive Model Selector Dropdown */}
+                <div className="relative" ref={modelMenuRef}>
+                  <button
+                    type="button"
+                    onClick={() => setIsModelMenuOpen(prev => !prev)}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#1e1f20] hover:bg-[#282a2c] border border-[#2d2f31] text-xs font-mono font-medium text-[#e3e3e3] transition cursor-pointer select-none tracking-wide"
+                    title="Select AI Model"
+                  >
+                    <span>{MODEL_LABELS[selectedModel] || 'HYSA 3.5 PRO'}</span>
+                    <svg
+                      width="12"
+                      height="12"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      className={`transition-transform duration-150 ${isModelMenuOpen ? 'rotate-180' : ''}`}
+                    >
+                      <path d="M6 9l6 6 6-6" />
+                    </svg>
+                  </button>
+
+                  {isModelMenuOpen && (
+                    <div className="absolute bottom-full mb-2 left-0 w-64 bg-[#1e1f20] border border-[#2d2f31] rounded-xl shadow-2xl p-1.5 z-50 flex flex-col gap-1">
+                      {MODEL_OPTIONS.map(opt => {
+                        const isSelected = selectedModel === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => {
+                              onSelectModel(opt.id);
+                              setIsModelMenuOpen(false);
+                            }}
+                            className={`px-3 py-2 rounded-lg text-left transition cursor-pointer flex flex-col ${
+                              isSelected
+                                ? 'bg-[#282a2c] border border-[#37393b] text-white'
+                                : 'hover:bg-[#202224] text-neutral-300'
+                            }`}
+                          >
+                            <span className="text-xs font-mono font-medium tracking-wide">{opt.title}</span>
+                            <span className="text-[10px] text-neutral-400 mt-0.5">{opt.description}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {/* YOLO Mode Toggle */}
+                <button
+                  type="button"
+                  onClick={() => onToggleYolo(!yoloMode)}
+                  className={`px-2.5 py-1 rounded-lg border text-xs font-mono font-medium transition cursor-pointer select-none ${
+                    yoloMode
+                      ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                      : 'bg-[#1e1f20] text-neutral-400 border-[#2d2f31] hover:text-neutral-200'
+                  }`}
+                  title={yoloMode ? 'YOLO Mode Active: auto-execute edits' : 'Safe Mode: requires manual approval'}
+                >
+                  {yoloMode ? '⚡ YOLO: ON' : '🛡️ YOLO: OFF'}
+                </button>
+              </div>
+
+              {/* Right Actions: Mic + Direct Send */}
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleVoiceToggle}
+                  className={`p-1.5 rounded-lg transition-colors ${
+                    isListening
+                      ? 'text-red-400 bg-red-500/10 animate-pulse'
+                      : 'text-[#9aa0a6] hover:text-[#e3e3e3] hover:bg-[#282a2c]'
+                  }`}
+                  title={isListening ? 'Stop listening' : 'Voice input'}
+                >
+                  {isListening ? (
+                    <span className="voice-wave inline-flex gap-0.5 items-center">
+                      <span className="w-1 h-3 bg-red-400 animate-bounce" />
+                      <span className="w-1 h-4 bg-red-400 animate-bounce" />
+                      <span className="w-1 h-2 bg-red-400 animate-bounce" />
+                    </span>
+                  ) : (
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+                      <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+                      <line x1="12" y1="19" x2="12" y2="22" />
+                    </svg>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleSubmit()}
+                  disabled={isTyping || (!input.trim() && attachedFiles.length === 0)}
+                  className="p-1.5 rounded-full bg-[#e3e3e3] text-[#131314] hover:bg-white disabled:opacity-30 disabled:cursor-not-allowed transition-all"
+                  title="Send message"
+                >
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <line x1="22" y1="2" x2="11" y2="13" />
+                    <polygon points="22 2 15 22 11 13 2 9 22 2" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </main>
+  );
+}
+
+// --- Main App Export ---
+
+export default function App() {
+  const [view, setView] = useState<'chat' | 'landing' | 'privacy' | 'companion'>('chat');
+  const [activeTab, setActiveTab] = useState<'chat' | 'images'>('chat');
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [theme, setTheme] = useState(() => localStorage.getItem('theme') || 'dark');
+  const [selectedModel, setSelectedModel] = useState<HysaModel>(
+    () => (localStorage.getItem('hysa_selected_model') as HysaModel) || 'hysa-3.5-pro'
+  );
+  const [yoloMode, setYoloMode] = useState<boolean>(
+    () => localStorage.getItem('hysa_yolo_mode') === 'true'
+  );
+
+  // Input state shared for Studio -> Chat prefilling
+  const [chatInput, setChatInput] = useState('');
+
+  // Sessions state with localStorage persistence & ghost message sanitization
+  const [sessions, setSessions] = useState<ChatSession[]>(() => {
+    try {
+      const saved = localStorage.getItem('hysa_sessions');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          const sanitized = parsed.map((s: ChatSession) => {
+            const cleanedMsgs = (s.messages || []).filter(m => {
+              if (m?.id === 'init') return false;
+              if (isGhostContent(m?.content)) return false;
+              return true;
+            });
+            return {
+              ...s,
+              messages: cleanedMsgs,
+            };
+          });
+          return sanitized;
+        }
+      }
+    } catch {}
+    return [
+      {
+        id: 'session-default',
+        title: 'New Conversation',
+        messages: [],
+        createdAt: Date.now(),
+      },
+    ];
+  });
+
+  const [currentSessionId, setCurrentSessionId] = useState<string>(() => {
+    return sessions[0]?.id || 'session-default';
+  });
+
+  const [isTyping, setIsTyping] = useState(false);
+  const [pipelineStage, setPipelineStage] = useState<string | null>(null);
+  const [workspace, setWorkspace] = useState<{ path: string; name: string }>({ path: '', name: '' });
+
+  // Initial workspace detection (empty by default)
+  useEffect(() => {
+    fetch('/api/workspace/current')
+      .then(res => res.json())
+      .then(data => {
+        if (data && data.ok && data.selected && data.path) {
+          setWorkspace({ path: data.path, name: data.name });
+        } else {
+          setWorkspace({ path: '', name: '' });
+        }
+      })
+      .catch(() => {
+        setWorkspace({ path: '', name: '' });
+      });
+  }, []);
+
+  const handlePickWorkspace = useCallback(async () => {
+    try {
+      const desktopApi = (window as any).hysaDesktop;
+      let folder: string | null = null;
+
+      // Prefer the native Electron folder dialog when running in the desktop app.
+      if (desktopApi && typeof desktopApi.pickFolder === 'function') {
+        folder = await desktopApi.pickFolder();
+      } else {
+        // Browser mode: fall back to the server-side picker (PowerShell dialog in Windows).
+        const res = await fetch('/api/workspace/select', { method: 'POST' });
+        const data = await res.json();
+        folder = data && data.ok && data.path ? data.path : null;
+      }
+
+      if (!folder) return;
+
+      // Always commit through the server so the workspace root is validated
+      // and process.cwd() is switched server-side.
+      const res = await fetch('/api/workspace/set-folder', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: folder }),
+      });
+      const data = await res.json();
+      if (data && data.ok && data.path) {
+        setWorkspace({ path: data.path, name: data.name });
+      }
+    } catch (err) {
+      console.error('Failed to select workspace folder:', err);
+    }
+  }, []);
+
+  // Sync sessions to localStorage
+  useEffect(() => {
+    try {
+      localStorage.setItem('hysa_sessions', JSON.stringify(sessions));
+    } catch {}
+  }, [sessions]);
+
+  // Model selection persistence
+  useEffect(() => {
+    try {
+      localStorage.setItem('hysa_selected_model', selectedModel);
+    } catch {}
+  }, [selectedModel]);
+
+  // YOLO Mode persistence
+  useEffect(() => {
+    try {
+      localStorage.setItem('hysa_yolo_mode', String(yoloMode));
+    } catch {}
+  }, [yoloMode]);
+
+  // Theme synchronization
+  useEffect(() => {
+    if (theme === 'dark') {
+      document.documentElement.classList.add('dark-theme');
+      document.body.classList.add('dark-theme');
+    } else {
+      document.documentElement.classList.remove('dark-theme');
+      document.body.classList.remove('dark-theme');
+    }
+    localStorage.setItem('theme', theme);
+  }, [theme]);
+
+  const toggleTheme = () => setTheme(prev => (prev === 'light' ? 'dark' : 'light'));
+
+  // Hash-based landing/privacy page routing
+  useEffect(() => {
+    const handleHash = () => {
+      if (window.location.hash === '#/landing') setView('landing');
+      else if (window.location.hash === '#/privacy') setView('privacy');
+      else if (window.location.hash === '#/companion') setView('companion');
+      else setView('chat');
+    };
+    window.addEventListener('hashchange', handleHash);
+    handleHash();
+    return () => window.removeEventListener('hashchange', handleHash);
+  }, []);
+
+  const navigateToChat = () => {
+    window.location.hash = '#/chat';
+    setView('chat');
+  };
+
+  const navigateToLanding = () => {
+    window.location.hash = '#/landing';
+    setView('landing');
+  };
+
+  const navigateToPrivacy = () => {
+    window.location.hash = '#/privacy';
+    setView('privacy');
+  };
+
+  const navigateToCompanion = () => {
+    window.location.hash = '#/companion';
+    setView('companion');
+  };
+
+  const scrollToSection = (id: string) => {
+    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' });
+  };
+
+  const activeSession = sessions.find(s => s.id === currentSessionId) || sessions[0];
+  const activeMessages = activeSession?.messages || [];
+
+  const handleNewChat = () => {
+    const newSession: ChatSession = {
+      id: `session-${Date.now()}`,
+      title: 'New Conversation',
+      messages: [],
+      createdAt: Date.now(),
+    };
+    setSessions(prev => [newSession, ...prev]);
+    setCurrentSessionId(newSession.id);
+    setActiveTab('chat');
+    setChatInput('');
+  };
+
+  const handleDeleteSession = (id: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (sessions.length <= 1) return;
+    const remaining = sessions.filter(s => s.id !== id);
+    setSessions(remaining);
+    if (currentSessionId === id) {
+      setCurrentSessionId(remaining[0].id);
+    }
+  };
+
+  // Session switch with enforced ghost-message filter: drops any bracket-only
+  // artifact message immediately when its session becomes active, and writes
+  // the scrubbed sessions back to localStorage via the persistence effect.
+  const handleSelectSession = (id: string) => {
+    setSessions(prev =>
+      prev.map(s =>
+        s.id === id
+          ? { ...s, messages: (s.messages || []).filter(m => m?.id === 'init' ? false : !isGhostContent(m?.content)) }
+          : s
+      )
+    );
+    setCurrentSessionId(id);
+    setChatInput('');
+  };
+
+  const [resolvingActionIds, setResolvingActionIds] = useState<Set<string>>(new Set());
+
+  const handleResolveAction = async (actionId: string, approved: boolean) => {
+    setResolvingActionIds(prev => new Set(prev).add(actionId));
+    try {
+      const res = await fetch('/api/agent/resolve-action', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ actionId, approved }),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        setSessions(prev =>
+          prev.map(s => ({
+            ...s,
+            messages: s.messages.map(m =>
+              m.pendingAction && m.pendingAction.actionId === actionId
+                ? {
+                    ...m,
+                    pendingAction: {
+                      ...m.pendingAction,
+                      status: approved ? 'approved' : 'rejected',
+                    },
+                  }
+                : m
+            ),
+          }))
+        );
+      }
+    } catch (err) {
+      console.error('Failed to resolve action:', err);
+    } finally {
+      setResolvingActionIds(prev => {
+        const next = new Set(prev);
+        next.delete(actionId);
+        return next;
+      });
+    }
+  };
+
+  const planAfterStream = useCallback(async (assistantId: string, task: string) => {
+    try {
+      const plan = await planAgentTask(task);
+      if (!plan.actions || plan.actions.length === 0) return;
+      setSessions(prev =>
+        prev.map(s => ({
+          ...s,
+          messages: s.messages.map(m =>
+            m.id === assistantId
+              ? {
+                  ...m,
+                  agentPlan: {
+                    planId: plan.planId,
+                    planHash: plan.planHash,
+                    actions: plan.actions,
+                    hasBlockedActions: plan.hasBlockedActions,
+                    hasExecutableActions: plan.hasExecutableActions,
+                  },
+                }
+              : m
+          ),
+        }))
+      );
+    } catch (err) {
+      console.error('Failed to plan agent actions:', err);
+    }
+  }, []);
+
+  const handleExecuteAgentPlan = useCallback(
+    async (assistantId: string, planId: string, planHash: string, approvedActionIds: string[], rejectedActionIds: string[]): Promise<AgentActionResult[]> => {
+      const res = await executeAgentPlan(planId, planHash, approvedActionIds, rejectedActionIds);
+      setSessions(prev =>
+        prev.map(s => ({
+          ...s,
+          messages: s.messages.map(m =>
+            m.id === assistantId && m.agentPlan
+              ? { ...m, agentPlan: { ...m.agentPlan, results: res.results } }
+              : m
+          ),
+        }))
+      );
+      return res.results;
+    },
+    []
+  );
+
+  const handleRunMultiStep = useCallback(async (assistantId: string, task: string) => {
+    setSessions(prev =>
+      prev.map(s => ({
+        ...s,
+        messages: s.messages.map(m =>
+          m.id === assistantId ? { ...m, agentRun: { running: true } } : m
+        ),
+      }))
+    );
+    try {
+      const result = await runMultiStepTask(task);
+      setSessions(prev =>
+        prev.map(s => ({
+          ...s,
+          messages: s.messages.map(m =>
+            m.id === assistantId
+              ? { ...m, agentRun: { running: false, result } }
+              : m
+          ),
+        }))
+      );
+    } catch (err) {
+      setSessions(prev =>
+        prev.map(s => ({
+          ...s,
+          messages: s.messages.map(m =>
+            m.id === assistantId
+              ? {
+                  ...m,
+                  agentRun: {
+                    running: false,
+                    error: err instanceof Error ? err.message : String(err),
+                  },
+                }
+              : m
+          ),
+        }))
+      );
+    }
+  }, []);
+
+  const handleSendMessage = async (text: string, files: AttachedFile[]) => {
+    if (!text.trim() && files.length === 0) return;
+
+    const hasImage = files.some(f => f.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp|svg)$/i.test(f.name));
+    const promptText = text.trim() || (hasImage ? 'Analyze and describe this image directly.' : '');
+
+    const userMsg: ChatMessage = {
+      id: `u-${Date.now()}`,
+      role: 'user',
+      content: promptText,
+      attachments: files.length > 0 ? [...files] : undefined,
+    };
+
+    const targetSessionId = currentSessionId;
+    const currentMsgs = activeMessages;
+    const updatedMessages = [...currentMsgs, userMsg];
+
+    // Compute updated session title if first prompt
+    let updatedTitle = activeSession.title;
+    if (updatedTitle === 'New Conversation' || !updatedTitle) {
+      updatedTitle = generateSessionTitle(promptText);
+    }
+
+    setSessions(prev =>
+      prev.map(s =>
+        s.id === targetSessionId
+          ? { ...s, title: updatedTitle, messages: updatedMessages }
+          : s
+      )
+    );
+
     setIsTyping(true);
     const assistantId = `a-${Date.now()}`;
-    setMessages(prev => [...prev, { id: assistantId, role: 'assistant', content: '' }]);
+    const initialAssistantMsg: ChatMessage = { id: assistantId, role: 'assistant', content: '', agentTask: promptText };
+
+    setSessions(prev =>
+      prev.map(s =>
+        s.id === targetSessionId
+          ? { ...s, messages: [...updatedMessages, initialAssistantMsg] }
+          : s
+      )
+    );
+
     try {
       const res = await fetch('/api/chat/stream', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ messages: updated.map(m => ({ role: m.role, content: m.content })) }),
+        body: JSON.stringify({
+          messages: updatedMessages.map(m => ({ role: m.role, content: m.content })),
+          model: selectedModel,
+          mode: selectedModel === 'hysa-3.5-ultra' ? 'ultra' : selectedModel === 'hysa-3.5-pro' ? 'pro' : 'flash',
+          yoloMode: yoloMode,
+          attachments: files.map(att => {
+            const isImg = att.type?.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp|svg)$/i.test(att.name || '');
+            const rawBase64 = att.base64 || (att.dataUrl && att.dataUrl.includes(',') ? att.dataUrl.split(',')[1] : att.dataUrl) || '';
+            return {
+              name: att.name,
+              type: att.type,
+              data: rawBase64,
+              dataUrl: att.dataUrl,
+              kind: isImg ? 'image' : 'text',
+              size: att.size,
+            };
+          }),
+        }),
       });
+
+      if (!res.body) {
+        throw new Error('No stream body');
+      }
+
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let buffer = '';
       let accumulated = '';
+
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
         const parts = buffer.split('\n');
         buffer = parts.pop() || '';
+
         for (const part of parts) {
           if (!part.startsWith('data: ')) continue;
           try {
             const data = JSON.parse(part.slice(6));
             if (data.type === 'token') {
-                accumulated += data.text;
-                accumulated = accumulated.replace(/<[^>]+>/g, '');
-                setMessages(prev => prev.map(m => m.id === assistantId ? { ...m, content: accumulated } : m));
+              accumulated += data.text;
+              accumulated = scrubBracketArtifacts(accumulated);
+              setSessions(prev =>
+                prev.map(s =>
+                  s.id === targetSessionId
+                    ? {
+                        ...s,
+                        messages: s.messages.map(m =>
+                          m.id === assistantId ? { ...m, content: accumulated } : m
+                        ),
+                      }
+                    : s
+                )
+              );
+            }
+            if (data.type === 'agent_step') {
+              const stepInfo: AgentStepInfo = {
+                step: data.step,
+                tool: data.tool,
+                args: data.args,
+              };
+              setSessions(prev =>
+                prev.map(s =>
+                  s.id === targetSessionId
+                    ? {
+                        ...s,
+                        messages: s.messages.map(m =>
+                          m.id === assistantId
+                            ? {
+                                ...m,
+                                agentSteps: [...(m.agentSteps || []), stepInfo],
+                              }
+                            : m
+                        ),
+                      }
+                    : s
+                )
+              );
+            }
+            if (data.type === 'activity') {
+              const stepInfo: ActivityStepInfo = {
+                step: data.step,
+                index: data.index,
+                label: data.label,
+                status: data.status === 'done' ? 'done' : 'start',
+              };
+              setSessions(prev =>
+                prev.map(s =>
+                  s.id === targetSessionId
+                    ? {
+                        ...s,
+                        messages: s.messages.map(m =>
+                          m.id === assistantId
+                            ? {
+                                ...m,
+                                activitySteps: upsertActivityStep(m.activitySteps || [], stepInfo),
+                              }
+                            : m
+                        ),
+                      }
+                    : s
+                )
+              );
+            }
+            if (data.type === 'agent_action_pending') {
+              const pendingAction: PendingAgentAction = {
+                actionId: data.actionId,
+                tool: data.tool || 'replace_block',
+                path: data.path,
+                targetSnippet: data.targetSnippet,
+                replacementSnippet: data.replacementSnippet,
+                status: 'pending',
+              };
+              setSessions(prev =>
+                prev.map(s =>
+                  s.id === targetSessionId
+                    ? {
+                        ...s,
+                        messages: s.messages.map(m =>
+                          m.id === assistantId ? { ...m, pendingAction } : m
+                        ),
+                      }
+                    : s
+                )
+              );
+            }
+            if (data.type === 'agent_action_resolved') {
+              setSessions(prev =>
+                prev.map(s =>
+                  s.id === targetSessionId
+                    ? {
+                        ...s,
+                        messages: s.messages.map(m =>
+                          m.id === assistantId && m.pendingAction
+                            ? {
+                                ...m,
+                                pendingAction: {
+                                  ...m.pendingAction,
+                                  status: data.status,
+                                },
+                              }
+                            : m
+                        ),
+                      }
+                    : s
+                )
+              );
+            }
+            if (data.type === 'stage') {
+              setPipelineStage(typeof data.stage === 'string' ? data.stage : null);
+            }
+            if (data.type === 'search_start') {
+              setPipelineStage('searching');
+            }
+            if (data.type === 'done') {
+              setPipelineStage(null);
+              let finalContent = data.fullText || accumulated;
+              finalContent = scrubBracketArtifacts(finalContent, { allLines: true });
+              const isGhost = isGhostContent(finalContent);
+              setSessions(prev =>
+                prev.map(s =>
+                  s.id === targetSessionId
+                    ? {
+                        ...s,
+                        // If the finished response is STILL a pure bracket ghost
+                        // (e.g. fullText came back as "<>"), remove it from state
+                        // entirely so it never persists to localStorage.
+                        messages: isGhost
+                          ? s.messages.filter(m => m.id !== assistantId)
+                          : s.messages.map(m =>
+                              m.id === assistantId
+                                ? {
+                                    ...m,
+                                    content: finalContent,
+                                    activitySteps: (m.activitySteps || []).map(st =>
+                                      st.status === 'start' ? { ...st, status: 'done' as const } : st
+                                    ),
+                                  }
+                                : m
+                            ),
+                      }
+                    : s
+                )
+              );
+              if (!isGhost) {
+                void planAfterStream(assistantId, promptText);
               }
-              if (data.type === 'done') {
-                let finalContent = data.fullText || accumulated;
-                finalContent = finalContent.replace(/<[^>]+>/g, '');
-                setMessages(prev => prev.map(m => m.id === assistantId ? { ...m, content: finalContent } : m));
-              }
-            } catch {}
+            }
+          } catch {}
         }
       }
-    } catch (err: any) {
-      setMessages(prev => prev.map(m => m.id === assistantId ? { ...m, content: 'Error connecting to AI service. ' + err.message } : m));
+    } catch {
+      setSessions(prev =>
+        prev.map(s =>
+          s.id === targetSessionId
+            ? {
+                ...s,
+                messages: s.messages.map(m =>
+                  m.id === assistantId ? { ...m, content: 'Error connecting to AI service.' } : m
+                ),
+              }
+            : s
+        )
+      );
     } finally {
       setIsTyping(false);
+      setPipelineStage(null);
     }
   };
 
-  return (
-    <div className="chat-layout" style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', width: '100%' }}>
-      <input ref={fileInputRef} type="file" multiple accept="*/*" style={{ display: 'none' }} onChange={handleFileChange} />
+  const handleUseStudioPrompt = (prompt: string) => {
+    setActiveTab('chat');
+    setChatInput(prompt);
+  };
 
-      {/* 1. Header */}
-      <header className="chat-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '1rem 2rem', borderBottom: '1px solid rgba(255,255,255,0.08)' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-          <span className="chat-header-brand" style={{ fontWeight: 700, fontSize: '1.1rem', letterSpacing: '-0.02em' }}>HYSA Code</span>
-          <span className="chat-status" style={{ fontSize: '0.75rem', opacity: 0.8 }}><span className="chat-status-dot" />Connected</span>
-        </div>
-        <div className="chat-header-actions" style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-          <button onClick={toggleTheme} style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', display: 'flex', alignItems: 'center' }} title="Toggle theme">
-            {theme === 'light'
-              ? <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" /></svg>
-              : <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="5" /><line x1="12" y1="1" x2="12" y2="3" /><line x1="12" y1="21" x2="12" y2="23" /></svg>
-            }
-          </button>
-          <button className="chat-back-btn" onClick={onBack} style={{ padding: '6px 14px', borderRadius: '100px', border: '1px solid rgba(255,255,255,0.15)', background: 'transparent', color: 'inherit', cursor: 'pointer', fontSize: '0.85rem' }}>&larr; Back</button>
-        </div>
-      </header>
+  // Privacy policy view
+  if (view === 'privacy') {
+    return <PrivacyPolicy onBack={navigateToLanding} />;
+  }
 
-      {/* 2. Message List */}
-      <div className="chat-messages" style={{ flex: 1, width: '100%', maxWidth: '55rem', margin: '0 auto', padding: '1.5rem 1rem', overflowY: 'auto' }}>
-        {messages
-          .filter(msg => {
-            const text = (msg?.content || '').trim();
-            return text !== '< >' && text !== '<>' && text !== '&lt; &gt;' && !text.includes('&lt;&gt;') && !text.includes('< >');
-          })
-          .map(msg => (
-            <div key={msg.id} className="chat-message-fade-in" style={{ width: '100%' }}>
-              <MessageBubble
-                kind={msg.role === 'assistant' ? 'assistant' : 'user'}
-                content={msg.content}
-                streaming={isTyping && msg.role === 'assistant' && msg.content === ''}
-              />
-              {msg.attachments && msg.attachments.length > 0 && (
-                <div style={{ paddingLeft: '1rem', display: 'flex', gap: '6px', flexWrap: 'wrap', marginBottom: '4px', justifyContent: msg.role === 'user' ? 'flex-end' : 'flex-start' }}>
-                  {msg.attachments.map((f, i) => {
-                    if (f.type.startsWith('image/') && f.dataUrl) {
-                      return <img key={i} src={f.dataUrl} alt={f.name} style={{ maxWidth: '200px', borderRadius: '12px', border: '1px solid rgba(255,255,255,0.1)' }} />;
-                    }
-                    return (
-                      <span key={i} className="file-chip" style={{ cursor: 'default' }}>
-                        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /></svg>
-                        {f.name}
-                      </span>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          ))}
-        <div ref={endRef} />
+  // Nagham companion view
+  if (view === 'companion') {
+    return (
+      <div dir="rtl" className="h-[100dvh]">
+        <NaghamCompanion onBack={navigateToChat} />
       </div>
+    );
+  }
 
-      {/* 3. Input Area */}
-      <div className="chat-input-area" style={{ width: '100%', maxWidth: '55rem', margin: '0 auto', padding: '1rem 1rem 1.5rem' }}>
-        <div className="chat-quick-actions" style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '10px' }}>
-          {['Fix Errors', 'Generate Commit', 'Explain Code', 'Run Tests'].map(action => (
-            <button key={action} onClick={() => handleQuickAction(action)} className="chat-quick-btn">{action}</button>
-          ))}
-        </div>
-        <form className="chat-input-form" onSubmit={handleSend} style={{ flexDirection: 'column', gap: 0, padding: '0.4rem' }}>
-          {attachedFiles.length > 0 && (
-            <div className="file-chips-container" style={{ padding: '4px 8px 8px', margin: 0 }}>
-              {attachedFiles.map((f, i) => <FileChip key={i} file={f} onRemove={() => removeFile(i)} />)}
-            </div>
-          )}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', width: '100%', padding: '0 0.4rem' }}>
-            <button type="button" className="chat-icon-btn" title="Attach file" onClick={() => fileInputRef.current?.click()}>
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" /></svg>
-            </button>
-            <input className="chat-input" type="text" value={input} onChange={e => setInput(e.target.value)} placeholder={isListening ? 'Listening…' : 'Ask HYSA to help with your code…'} />
-            <div className="chat-input-actions">
-              <button type="button" className={`chat-icon-btn${isListening ? ' listening' : ''}`} title={isListening ? 'Stop listening' : 'Voice input'} onClick={handleVoiceToggle}>
-                {isListening
-                  ? <span className="voice-wave"><span /><span /><span /><span /><span /></span>
-                  : <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" /><path d="M19 10v2a7 7 0 0 1-14 0v-2" /><line x1="12" y1="19" x2="12" y2="22" /></svg>
-                }
-              </button>
-              <button className="chat-send-btn" type="submit" disabled={isTyping}>
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="22" y1="2" x2="11" y2="13" /><polygon points="22 2 15 22 11 13 2 9 22 2" /></svg>
-              </button>
+  // If in landing view, render marketing presentation
+  if (view === 'landing') {
+    return (
+      <div>
+        <nav className="ed-nav">
+          <span className="ed-nav-brand">HYSA Code</span>
+          <ul
+            className="ed-nav-links"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '1.25rem',
+              flexWrap: 'nowrap',
+              fontSize: '0.9rem',
+              margin: 0,
+              padding: 0,
+              listStyle: 'none',
+            }}
+          >
+            <li><button onClick={() => scrollToSection('pillars')}>Pillars</button></li>
+            <li><button onClick={() => scrollToSection('workflow')}>How it works</button></li>
+            <li><button onClick={() => scrollToSection('features')}>Features</button></li>
+            <li><button onClick={() => scrollToSection('cli')}>CLI</button></li>
+            <li><button onClick={() => scrollToSection('install')}>Install</button></li>
+            <li><button onClick={navigateToPrivacy}>Privacy</button></li>
+            <li><a href="https://github.com/klbmou/hysa-code" target="_blank" rel="noopener noreferrer">GitHub</a></li>
+          </ul>
+          <button
+            style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', display: 'flex', alignItems: 'center', marginRight: '1rem' }}
+            onClick={toggleTheme}
+            title="Toggle theme"
+          >
+            {theme === 'light' ? (
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+              </svg>
+            ) : (
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <circle cx="12" cy="12" r="5" />
+                <line x1="12" y1="1" x2="12" y2="3" />
+                <line x1="12" y1="21" x2="12" y2="23" />
+              </svg>
+            )}
+          </button>
+          <a className="ed-nav-cta" href={CLI_DOWNLOAD_URL} download="HYSA.exe" title="Download the standalone Windows executable">
+            ⬇ Download .exe
+          </a>
+          <button className="ed-nav-cta" onClick={navigateToChat}>Launch Chat</button>
+        </nav>
+        <div className="snap-container">
+          <div id="hero" className="section ed-section snap-section" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center' }}>
+            <p className="ed-eyebrow hero-blur-in">HYSA Code v1.0.0</p>
+            <h1 className="ed-heading hero-blur-in-delay-1">An AI coding<br />assistant that<br />edits your files.</h1>
+            <p className="ed-body hero-blur-in-delay-2" style={{ marginTop: '1rem' }}>Chat with your codebase from the terminal or browser. HYSA reads files, proposes changes, and writes edits -- all with your approval.</p>
+            <div className="ed-separator hero-blur-in-delay-2" />
+            <div className="ed-cta-row hero-blur-in-delay-3">
+              <button className="ed-cta" onClick={navigateToChat}>Launch Chat</button>
+              <a className="ed-cta-ghost" href="https://github.com/klbmou/hysa-code" target="_blank" rel="noopener noreferrer">View on GitHub &rarr;</a>
             </div>
           </div>
-        </form>
+          <FadeInSection id="pillars" className="section ed-section snap-section">
+            <p className="ed-eyebrow">The Foundation</p>
+            <h2 className="ed-heading ed-heading-wide">Three pillars<br />behind every<br />answer.</h2>
+            <div className="ed-pillar-grid">
+              {PILLARS.map((p, i) => (
+                <div key={i} className="ed-pillar-item">
+                  <span className="ed-pillar-icon" aria-hidden="true">{p.icon}</span>
+                  <h3 className="ed-pillar-title">{p.title}</h3>
+                  <p className="ed-pillar-desc">{p.desc}</p>
+                </div>
+              ))}
+            </div>
+          </FadeInSection>
+          <FadeInSection id="workflow" className="section ed-section snap-section">
+            <p className="ed-eyebrow">Workflow</p>
+            <h2 className="ed-heading ed-heading-wide">A workflow built for<br />real project work.</h2>
+            <div className="ed-workflow">
+              {WORKFLOW.map(step => (
+                <div key={step.num} className="ed-workflow-step">
+                  <span className="ed-workflow-num">{step.num}</span>
+                  <div><h3 className="ed-workflow-title">{step.title}</h3><p className="ed-workflow-desc">{step.desc}</p></div>
+                </div>
+              ))}
+            </div>
+          </FadeInSection>
+          <FadeInSection id="features" className="section ed-section snap-section">
+            <p className="ed-eyebrow">Features</p>
+            <h2 className="ed-heading ed-heading-wide">Everything you need<br />for AI-assisted<br />development.</h2>
+            <div className="ed-feature-grid">
+              {FEATURES.map((f, i) => (
+                <div key={i} className="ed-feature-item">
+                  <p className="ed-feature-title">{f.title}</p>
+                  <p className="ed-feature-desc">{f.desc}</p>
+                </div>
+              ))}
+            </div>
+          </FadeInSection>
+          <FadeInSection id="cli" className="section ed-section snap-section">
+            <p className="ed-eyebrow">CLI</p>
+            <h2 className="ed-heading ed-heading-wide">Terminal-first<br />when you need it.</h2>
+            <div className="ed-command-list">
+              {COMMANDS.map(c => (
+                <div key={c.cmd} className="ed-command-item">
+                  <code className="ed-command-code">{c.cmd}</code>
+                  <span className="ed-command-desc">{c.desc}</span>
+                </div>
+              ))}
+            </div>
+          </FadeInSection>
+          <FadeInSection id="install" className="section ed-section snap-section">
+            <p className="ed-eyebrow">Install</p>
+            <h2 className="ed-heading ed-heading-wide">Get started in<br />one command.</h2>
+            <InstallBlock />
+            <div className="ed-cta-row" style={{ marginTop: '2rem' }}>
+              <a className="ed-cta" href={CLI_DOWNLOAD_URL} download="HYSA.exe" title="Download the standalone Windows executable">
+                ⬇ Download HYSA.exe
+              </a>
+              <span className="ed-cta-ghost">Windows standalone — runs the CLI and Web UI locally</span>
+            </div>
+          </FadeInSection>
+        </div>
+        <footer className="ed-footer" style={{ borderTop: '1px solid #E0E0E0' }}>
+          <p>HYSA Code -- open-source AI coding assistant &middot; MIT licensed</p>
+          <div className="ed-footer-links">
+            <a href={CLI_DOWNLOAD_URL} download="HYSA.exe">Download .exe</a>
+            <span className="ed-footer-sep" />
+            <button onClick={navigateToPrivacy}>Privacy Policy</button>
+          </div>
+        </footer>
       </div>
-    </div>
+    );
+  }
+
+  // Modern Tier-1 Application Workspace
+  return (
+    <ErrorBoundary>
+      <div className="flex h-screen w-screen overflow-hidden bg-[#131314] text-[#e3e3e3]">
+        {/* Sidebar */}
+        <Sidebar
+          isCollapsed={isSidebarCollapsed}
+          onToggleCollapse={() => setIsSidebarCollapsed(o => !o)}
+          activeTab={activeTab}
+          onTabChange={setActiveTab}
+          sessions={sessions}
+          currentSessionId={currentSessionId}
+          onSelectSession={handleSelectSession}
+          onNewChat={handleNewChat}
+          onDeleteSession={handleDeleteSession}
+          onOpenSettings={() => setIsSettingsOpen(true)}
+          onOpenCompanion={navigateToCompanion}
+          workspace={workspace}
+          onPickWorkspace={handlePickWorkspace}
+        />
+
+        {/* Main Content Area */}
+        {activeTab === 'images' ? (
+          <ImagesStudioView
+            onUsePrompt={handleUseStudioPrompt}
+            theme={theme}
+            toggleTheme={toggleTheme}
+          />
+        ) : (
+          <MainChatArea
+            messages={activeMessages}
+            onSendMessage={handleSendMessage}
+            isTyping={isTyping}
+            pipelineStage={pipelineStage}
+            sessionTitle={activeSession?.title || 'HYSA Chat'}
+            theme={theme}
+            toggleTheme={toggleTheme}
+            input={chatInput}
+            setInput={setChatInput}
+            selectedModel={selectedModel}
+            onSelectModel={setSelectedModel}
+            onResolveAction={handleResolveAction}
+            resolvingActionIds={resolvingActionIds}
+            onExecuteAgentPlan={handleExecuteAgentPlan}
+            onRunMultiStep={handleRunMultiStep}
+            yoloMode={yoloMode}
+            onToggleYolo={setYoloMode}
+            workspace={workspace}
+            onPickWorkspace={handlePickWorkspace}
+          />
+        )}
+
+        {/* Pinned Settings Panel Dialog */}
+        {isSettingsOpen && (
+          <SettingsPanel
+            userId="local-user"
+            theme={theme}
+            setTheme={setTheme}
+            onClose={() => setIsSettingsOpen(false)}
+          />
+        )}
+      </div>
+    </ErrorBoundary>
   );
 }

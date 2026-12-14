@@ -176,56 +176,45 @@ export async function attemptAutoFix(
     return { fixed: false, errorType: 'permission_error', filesTouched: [], debugLog };
   }
 
-  const content = readFile(filePath);
-  if (content === null) {
-    debugLog.push(`Cannot read file: ${filePath}`);
-    return { fixed: false, errorType: details.category, filesTouched: [], debugLog };
-  }
+  debugLog.push(`Dispatching TaskGraphOrchestrator Swarm for ${filePath}`);
 
-  const lines = content.split('\n');
-  const errLine = details.line || 1;
-  const startLine = Math.max(0, errLine - 15);
-  const endLine = Math.min(lines.length, errLine + 15);
-  const contextLines = lines.slice(startLine, endLine).map((l, i) => `  ${startLine + i + 1}: ${l}`).join('\n');
+  // Dynamic import to avoid circular dependencies if any, though regular import would be fine.
+  const { TaskGraphOrchestrator } = await import('../agent/delegation.js');
+  const orchestrator = new TaskGraphOrchestrator();
 
-  debugLog.push(`File: ${filePath}, line ~${errLine}, reading ${endLine - startLine} context lines`);
+  const tasks = [
+    {
+      id: 'research',
+      role: 'researcher' as const,
+      instruction: `Analyze file ${filePath} for the following error:\n\n${details.message}\n\nOriginal Output:\n${details.originalOutput}\n\nIdentify the root cause.`,
+      targetFiles: [filePath],
+      state: 'pending' as const
+    },
+    {
+      id: 'patch',
+      role: 'coder' as const,
+      dependencies: ['research'],
+      instruction: `Using the research, draft and execute a precise code patch using the apply_patch tool to fix ${filePath}.`,
+      targetFiles: [filePath],
+      state: 'pending' as const
+    }
+  ];
 
-  const fixPrompt = buildFixPrompt(details, userMessage, filePath, content, contextLines);
-  const fixSystem = 'You are an automated code fixer. Fix the error. Return ONLY the fixed file content in a code block.';
-
-  let fixResponse: string;
-  try {
-    const aiResult = await client.sendMessage(
-      [{ role: 'user', content: fixPrompt }],
-      fixSystem,
-    );
-    fixResponse = aiResult.message;
-  } catch (err: unknown) {
-    const e = err as Error;
-    debugLog.push(`AI fix call failed: ${e.message}`);
-    return { fixed: false, errorType: details.category, filesTouched: [], debugLog };
-  }
-
-  const fixedContent = extractCodeBlock(fixResponse);
-  if (!fixedContent) {
-    debugLog.push('AI did not return a code block');
-    debugLog.push(`AI response preview: ${fixResponse.slice(0, 200)}`);
-    return { fixed: false, errorType: details.category, filesTouched: [], debugLog };
-  }
-
-  const diff = previewEdit(filePath, fixedContent);
-  if (!diff) {
-    debugLog.push('AI returned identical content — no changes made');
-    return { fixed: false, errorType: details.category, filesTouched: [], debugLog };
-  }
-
-  writeFileWithBackup(filePath, fixedContent);
+  const swarmResults = await orchestrator.executeGraph(tasks);
+  const patchResult = swarmResults.find(r => r.taskId === 'patch');
+  
   const filesTouched = [filePath];
-  debugLog.push(`Applied fix to ${filePath}`);
 
-  const command = toolCall.params.command;
+  if (!patchResult || !patchResult.success) {
+    debugLog.push('Swarm failed to apply patch.');
+    return { fixed: false, errorType: details.category, filesTouched, debugLog };
+  }
+
+  debugLog.push(`Applied patch to ${filePath} via swarm`);
+
+  const command = toolCall.params?.command;
   if (!command) {
-    debugLog.push('No command to rerun — fix applied but not verified');
+    debugLog.push('No command to rerun - fix applied but not verified');
     return { fixed: true, newResult: `Auto-fix applied to ${filePath}.`, errorType: details.category, filesTouched, debugLog };
   }
 
@@ -255,7 +244,7 @@ export async function attemptAutoFix(
     debugLog.push(`Rerun failed: ${e.message}`);
     const newErrorHash = computeErrorHash(e.message);
     if (newErrorHash && newErrorHash === state.lastErrorHash) {
-      debugLog.push('Same error repeated — stopping auto-fix loop');
+      debugLog.push('Same error repeated - stopping auto-fix loop');
       return {
         fixed: false,
         newResult: `Auto-fix applied to ${filePath} but command still fails with same error.\n${e.message}`,

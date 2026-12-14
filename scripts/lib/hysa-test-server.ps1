@@ -7,6 +7,9 @@
 #   if (Wait-HysaTestServerReady -ErrorAction Stop) { ... }
 #   Stop-HysaTestServer
 
+# Env guard: no harness cleanup may ever touch .env / .env.local
+. "$PSScriptRoot\protect-env.ps1"
+
 $script:HysaServer_Process = $null
 $script:HysaServer_StdoutLog = $null
 $script:HysaServer_StderrLog = $null
@@ -70,7 +73,8 @@ function Start-HysaTestServer {
     [int]$Port = 18787,
     [string]$ProjectRoot,
     [string]$LogDir = (Join-Path $env:TEMP "hysa-test-server"),
-    [hashtable]$ExtraEnv = @{}
+    [hashtable]$ExtraEnv = @{},
+    [string]$EntryScript = "src\web\render-start.ts"
   )
 
   # Ensure port is free
@@ -87,6 +91,7 @@ function Start-HysaTestServer {
   $script:HysaServer_Port = $Port
   $script:HysaServer_BaseUrl = "http://localhost:$Port"
   $script:HysaServer_ProjectRoot = $ProjectRoot
+  $script:HysaServer_EntryScript = $EntryScript
 
   # Write temporary startup cmd file with redirection
   $cmdFile = Join-Path $LogDir "start-hysa.cmd"
@@ -101,7 +106,7 @@ function Start-HysaTestServer {
   foreach ($kv in $ExtraEnv.GetEnumerator()) {
     $psi.Arguments += " set `"$($kv.Key)=$($kv.Value)`"&&"
   }
-  $psi.Arguments += " node .\node_modules\tsx\dist\cli.mjs src\web\render-start.ts 1>> `"$($script:HysaServer_StdoutLog)`" 2>> `"$($script:HysaServer_StderrLog)`""
+  $psi.Arguments += " node .\node_modules\tsx\dist\cli.mjs $EntryScript 1>> `"$($script:HysaServer_StdoutLog)`" 2>> `"$($script:HysaServer_StderrLog)`""
   $psi.UseShellExecute = $false
   $psi.CreateNoWindow = $true
   $psi.WorkingDirectory = $ProjectRoot
@@ -148,7 +153,7 @@ function Write-HysaServerDiagnostics {
   $stdoutLog = $script:HysaServer_StdoutLog
   $stderrLog = $script:HysaServer_StderrLog
 
-  $cmdDesc = "node .\node_modules\tsx\dist\cli.mjs src\web\render-start.ts"
+  $cmdDesc = "node .\node_modules\tsx\dist\cli.mjs $($script:HysaServer_EntryScript)"
   Write-Host "  Full command: set PORT=$port&& $cmdDesc" -ForegroundColor Yellow
   Write-Host "  CWD: $projectRoot" -ForegroundColor Yellow
   Write-Host "  Port: $port" -ForegroundColor Yellow

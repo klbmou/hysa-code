@@ -1,4 +1,4 @@
-import { execSync } from 'node:child_process';
+import { runProcessAsync } from '../utils/process.js';
 import { selectContext } from '../brain/context-selector.js';
 import { readProjectMap } from '../brain/store.js';
 import type { ScoredMemoryItem } from '../brain/context-selector.js';
@@ -87,28 +87,16 @@ function mapFacts(projectMap: ProjectMap | null): ProjectFact[] {
   }));
 }
 
-function getRecentGitFiles(maxFiles: number = 10): string[] {
-  try {
-    const stdout = execSync('git diff --name-only HEAD~5 HEAD', {
-      encoding: 'utf-8',
-      timeout: 3000,
-      stdio: ['pipe', 'pipe', 'ignore'],
-    });
-    const files = stdout.trim().split('\n').filter(Boolean).map(f => f.replace(/\\/g, '/'));
-    return [...new Set(files)].slice(0, maxFiles);
-  } catch {
-    try {
-      const stdout = execSync('git diff --name-only HEAD~3', {
-        encoding: 'utf-8',
-        timeout: 3000,
-        stdio: ['pipe', 'pipe', 'ignore'],
-      });
-      const files = stdout.trim().split('\n').filter(Boolean).map(f => f.replace(/\\/g, '/'));
+async function getRecentGitFiles(maxFiles: number = 10): Promise<string[]> {
+  const attempts = ['git diff --name-only HEAD~5 HEAD', 'git diff --name-only HEAD~3'];
+  for (const command of attempts) {
+    const result = await runProcessAsync(command, { timeoutMs: 3000, maxBufferBytes: 256 * 1024 });
+    if (result.exitCode === 0) {
+      const files = result.stdout.trim().split('\n').filter(Boolean).map(f => f.replace(/\\/g, '/'));
       return [...new Set(files)].slice(0, maxFiles);
-    } catch {
-      return [];
     }
   }
+  return [];
 }
 
 const TASK_KIND_MAP: Record<string, string> = {
@@ -152,7 +140,7 @@ export async function getMemoryContextForTask(input: {
     if (!selected || selected.items.length === 0) {
       const projectMap = await readProjectMap();
       const facts = mapFacts(projectMap);
-      const gitFiles = getRecentGitFiles(10);
+      const gitFiles = await getRecentGitFiles(10);
 
       if (facts.length > 0 || gitFiles.length > 0) {
         const summaryParts: string[] = [];
