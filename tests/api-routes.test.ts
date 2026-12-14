@@ -7,12 +7,13 @@ import { startWebServer, getServerRef } from '../src/web/server.js';
 test('API routes for file/save and run command work securely', async (t) => {
   // Use a random port or predefined test port
   const port = 9005;
+  const origDangerous = process.env.HYSA_ENABLE_DANGEROUS_WEB_ACTIONS;
+  process.env.HYSA_ENABLE_DANGEROUS_WEB_ACTIONS = 'true';
+  const dummyFile = 'dummy-api-test.txt';
+  const filePath = resolve(process.cwd(), dummyFile);
   await startWebServer(port);
 
   try {
-    const dummyFile = 'dummy-api-test.txt';
-    const filePath = resolve(process.cwd(), dummyFile);
-    
     // 1. Test /api/file/save
     const saveRes = await fetch(`http://localhost:${port}/api/file/save`, {
       method: 'POST',
@@ -47,9 +48,12 @@ test('API routes for file/save and run command work securely', async (t) => {
     if (server) {
       await new Promise<void>(resolve => server.close(() => resolve()));
     }
+    if (origDangerous === undefined) delete process.env.HYSA_ENABLE_DANGEROUS_WEB_ACTIONS;
+    else process.env.HYSA_ENABLE_DANGEROUS_WEB_ACTIONS = origDangerous;
     
     try {
-      import('node:fs').then(fs => fs.unlinkSync('dummy-api-test.txt'));
+      const fs = await import('node:fs');
+      if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
     } catch(e) {}
   }
 });

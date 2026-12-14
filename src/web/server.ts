@@ -17,12 +17,15 @@ try {
 }
 
 import { handleChat, handleChatStream, continueChat, handleImageGen, handleImageProxy, handleErrorFix, generateCommitMessage } from './controllers/chat.controller.js';
+import { handleTranscribe } from './controllers/transcribe.controller.js';
 import { getStatus, getConfig, getSystemResources, generateContextMap, updateConfig, getYoloStatus, setYoloStatus, getFallbackStatus } from './controllers/system.controller.js';
 import { getProjectTree, getFileContent, saveFile, getFilePreview, runCommand } from './controllers/files.controller.js';
+import { loadPreferences, savePreferences } from './preferences.js';
 import { searchWeb, formatSearchResults, getSearchDiagnostics } from '../tools/web-search.js';
 import { RateLimiter } from './rate-limiter.js';
-import { securityHeaders, getClientIP, createOriginGuard, createPublicAccessGuard, createEndpointBlocker, rateLimitResponse, createCorsMiddleware } from './security.js';
+import { securityHeaders, getClientIP, createOriginGuard, createPublicAccessGuard, createEndpointBlocker, rateLimitResponse, createCorsMiddleware, createHostGuard, createLocalOnlyGuard, isLocalRequest, assertStartupSecurityConfig } from './security.js';
 import { startServerWithWatchdog } from '../core/server-watchdog.js';
+import { runCommandTool } from '../tools/run-command.js';
 import type { Server } from 'node:http';
 
 // Keep server reference alive so GC doesn't close it
@@ -34,6 +37,7 @@ export function getServerRef() { return _serverRef; }
 const generalLimiter = new RateLimiter({ windowMs: 60_000, maxRequests: 60 });
 const chatLimiter = new RateLimiter({ windowMs: 600_000, maxRequests: 10 });
 const imageLimiter = new RateLimiter({ windowMs: 600_000, maxRequests: 10 });
+const transcribeLimiter = new RateLimiter({ windowMs: 600_000, maxRequests: 30 });
 const proxyLimiter = new RateLimiter({ windowMs: 600_000, maxRequests: 30 });
 
 function rateLimitRoute(limiter: RateLimiter, label: string) {
@@ -49,21 +53,47 @@ function rateLimitRoute(limiter: RateLimiter, label: string) {
 }
 
 export async function startWebServer(port = 8787, host?: string): Promise<void> {
+  assertStartupSecurityConfig();
   const app = express();
 
-  // Trust proxy for Render (correct client IP from X-Forwarded-For)
-  if (process.env.NODE_ENV === 'production') {
+  // Trust proxy only when explicitly configured (HYSA_TRUST_PROXY).
+  if (process.env.HYSA_TRUST_PROXY && !/^(0|false|no|off)$/i.test(process.env.HYSA_TRUST_PROXY.trim())) {
     app.set('trust proxy', 1);
   }
 
-  app.use(express.json({ limit: '50mb' }));
+  app.use(['/api/chat', '/api/chat/stream', '/api/chat/continue'], express.json({ limit: '25mb' }));
+  app.use('/api/transcribe', express.json({ limit: '20mb' }));
+  app.use(['/api/file/save', '/api/file/preview'], express.json({ limit: '10mb' }));
+  app.use(express.json({ limit: '1mb' }));
   app.use(createCorsMiddleware());
   app.use(securityHeaders);
+  app.use(createHostGuard());
   app.use(createOriginGuard());
   app.use(createPublicAccessGuard());
 
-  // Health check (no auth)
-  app.get('/api/health', (_req, res) => {
+  // Local-only endpoints: never reachable through a proxy/tunnel, any mode.
+  const LOCAL_ONLY_PATHS = [
+    '/api/run',
+    '/api/yolo',
+    '/api/config',
+    '/api/file',
+    '/api/file/save',
+    '/api/file/preview',
+    '/api/project/tree',
+    '/api/logs',
+    '/api/debug',
+    '/api/download/exe',
+    '/api/chat/fix-error',
+  ];
+  app.use(LOCAL_ONLY_PATHS, createLocalOnlyGuard());
+  app.use(['/api/run', '/api/yolo'], createLocalOnlyGuard({ requireKey: true }));
+
+  // Health check — minimal for non-local callers, detailed locally.
+  app.get('/api/health', (req, res) => {
+    if (!isLocalRequest(req)) {
+      res.json({ status: 'ok' });
+      return;
+    }
     const mem = process.memoryUsage();
     res.json({ status: 'ok', uptime: process.uptime(), memory: { rss: mem.rss, heapUsed: mem.heapUsed }, production: process.env.NODE_ENV === 'production', publicUrl: process.env.HYSA_PUBLIC_URL || null, publicAccessKey: !!process.env.HYSA_PUBLIC_API_KEY });
   });
@@ -146,13 +176,44 @@ export async function startWebServer(port = 8787, host?: string): Promise<void> 
   app.get('/api/config', (_req, res) => {
     const config = getConfig();
     if (!config) return res.status(404).json({ error: 'No config found' });
-    res.json(config);
+    const apiKeys = config.apiKeys && typeof config.apiKeys === 'object'
+      ? Object.fromEntries(Object.entries(config.apiKeys).map(([k, v]) => [k, v ? '[REDACTED]' : '']))
+      : {};
+    res.json({ ...config, apiKeys });
   });
 
   app.post('/api/config', (req, res) => {
     try {
       const updated = updateConfig(req.body);
       res.json(updated);
+    } catch (err: unknown) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  // ── User Preferences ─────────────────────────────────────────────
+  app.get('/api/preferences/:userId', (req, res) => {
+    try {
+      const prefs = loadPreferences(req.params.userId);
+      res.json(prefs);
+    } catch (err: unknown) {
+      res.status(500).json({ error: (err as Error).message });
+    }
+  });
+
+  app.post('/api/preferences/:userId', (req, res) => {
+    try {
+      const prefs = savePreferences(req.params.userId, req.body);
+      res.json(prefs);
+    } catch (err: unknown) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  app.put('/api/preferences/:userId', (req, res) => {
+    try {
+      const prefs = savePreferences(req.params.userId, req.body);
+      res.json(prefs);
     } catch (err: unknown) {
       res.status(400).json({ error: (err as Error).message });
     }
@@ -212,6 +273,11 @@ export async function startWebServer(port = 8787, host?: string): Promise<void> 
 
   app.post('/api/git/generate-commit', generateCommitMessage);
 
+  app.post('/api/transcribe', rateLimitRoute(transcribeLimiter, '/api/transcribe'), async (req, res) => {
+    const result = await handleTranscribe(req.body);
+    res.status(result.status).json(result.body);
+  });
+
   app.post('/api/chat/stream', rateLimitRoute(chatLimiter, '/api/chat/stream'), async (req, res) => {
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache');
@@ -240,15 +306,196 @@ export async function startWebServer(port = 8787, host?: string): Promise<void> 
     }
   });
 
+  // ── Agent Action Resolution ─────────────────────────
+  app.post('/api/agent/resolve-action', async (req, res) => {
+    try {
+      const { actionId, approved } = req.body as { actionId: string; approved: boolean };
+      if (!actionId || typeof approved !== 'boolean') {
+        return res.status(400).json({ ok: false, error: 'Missing actionId or approved flag' });
+      }
+
+      const { resolvePendingAction } = await import('./action-resolver.js');
+      const result = resolvePendingAction(actionId, approved);
+      if (!result.ok) {
+        return res.status(404).json({ ok: false, error: result.error });
+      }
+
+      res.json({ ok: true, actionId, approved, status: result.action?.status });
+    } catch (err: unknown) {
+      const e = err as Error;
+      res.status(500).json({ ok: false, error: e.message });
+    }
+  });
+
+  app.get('/api/agent/pending-actions', async (_req, res) => {
+    try {
+      const { listPendingActions } = await import('./action-resolver.js');
+      res.json({ ok: true, actions: listPendingActions() });
+    } catch (err: unknown) {
+      const e = err as Error;
+      res.status(500).json({ ok: false, error: e.message });
+    }
+  });
+
+  // ── Agent Tool Plan / Execute / Multi-step ─────────────────────
+  app.post('/api/agent/plan-tools', async (req, res) => {
+    try {
+      const { handlePlanTools } = await import('./agent-api.js');
+      const result = handlePlanTools(req.body);
+      res.json({ ok: true, ...result });
+    } catch (err: unknown) {
+      const e = err as Error;
+      res.status(400).json({ ok: false, error: e.message });
+    }
+  });
+
+  app.post('/api/agent/execute-tools', async (req, res) => {
+    try {
+      const { handleExecuteTools } = await import('./agent-api.js');
+      const result = await handleExecuteTools(req.body);
+      res.json({ ok: true, ...result });
+    } catch (err: unknown) {
+      const e = err as Error;
+      res.status(400).json({ ok: false, error: e.message });
+    }
+  });
+
+  app.post('/api/agent/multi-step', async (req, res) => {
+    try {
+      const { handleMultiStep } = await import('./agent-api.js');
+      const result = await handleMultiStep(req.body);
+      res.json({ ok: true, ...result });
+    } catch (err: unknown) {
+      const e = err as Error;
+      res.status(400).json({ ok: false, error: e.message });
+    }
+  });
+
+  // ── Workspace Management Endpoints ─────────────────
+  app.get('/api/workspace/current', async (_req, res) => {
+    try {
+      const { getWorkspaceInfo } = await import('./workspace.js');
+      res.json(getWorkspaceInfo());
+    } catch (err: unknown) {
+      const e = err as Error;
+      res.status(500).json({ ok: false, error: e.message });
+    }
+  });
+
+  app.get('/api/workspace/select', async (_req, res) => {
+    try {
+      const { getWorkspaceInfo } = await import('./workspace.js');
+      res.json(getWorkspaceInfo());
+    } catch (err: unknown) {
+      const e = err as Error;
+      res.status(500).json({ ok: false, error: e.message });
+    }
+  });
+
+  app.post('/api/workspace/select', async (_req, res) => {
+    try {
+      const { pickFolderNative, setActiveWorkspaceRoot, getWorkspaceInfo } = await import('./workspace.js');
+      const folder = await pickFolderNative();
+      if (!folder) {
+        return res.json({ cancelled: true, ...getWorkspaceInfo() });
+      }
+      const switchResult = setActiveWorkspaceRoot(folder);
+      if (!switchResult.ok) {
+        return res.status(400).json({ ok: false, error: switchResult.error });
+      }
+      res.json({ ok: true, changed: true, path: switchResult.path, name: switchResult.name });
+    } catch (err: unknown) {
+      const e = err as Error;
+      res.status(500).json({ ok: false, error: e.message });
+    }
+  });
+
+  app.post('/api/workspace/pick-folder', async (_req, res) => {
+    try {
+      const { pickFolderNative, setActiveWorkspaceRoot, getWorkspaceInfo } = await import('./workspace.js');
+      const folder = await pickFolderNative();
+      if (!folder) {
+        return res.json({ cancelled: true, ...getWorkspaceInfo() });
+      }
+      const switchResult = setActiveWorkspaceRoot(folder);
+      if (!switchResult.ok) {
+        return res.status(400).json({ ok: false, error: switchResult.error });
+      }
+      res.json({ ok: true, changed: true, path: switchResult.path, name: switchResult.name });
+    } catch (err: unknown) {
+      const e = err as Error;
+      res.status(500).json({ ok: false, error: e.message });
+    }
+  });
+
+  app.post('/api/workspace/set-folder', async (req, res) => {
+    try {
+      const { path } = req.body as { path: string };
+      if (!path) return res.status(400).json({ ok: false, error: 'Missing path parameter' });
+      const { setActiveWorkspaceRoot } = await import('./workspace.js');
+      const switchResult = setActiveWorkspaceRoot(path);
+      if (!switchResult.ok) {
+        return res.status(400).json({ ok: false, error: switchResult.error });
+      }
+      res.json(switchResult);
+    } catch (err: unknown) {
+      const e = err as Error;
+      res.status(500).json({ ok: false, error: e.message });
+    }
+  });
+
+  // ── Desktop Executable Endpoints ────────────────────
+  app.get('/api/desktop/status', async (_req, res) => {
+    try {
+      const { getDesktopBinaryInfo } = await import('./desktop.js');
+      const info = getDesktopBinaryInfo();
+      if (!info.ready) {
+        return res.status(404).json(info);
+      }
+      res.json(info);
+    } catch (err: unknown) {
+      const e = err as Error;
+      res.status(500).json({ ready: false, error: e.message });
+    }
+  });
+
+  app.get('/api/desktop/download', async (_req, res) => {
+    try {
+      const { getDesktopBinaryPath } = await import('./desktop.js');
+      const exePath = getDesktopBinaryPath();
+      if (!exePath) {
+        return res.status(404).json({ error: 'HYSA.exe not found on server disk.' });
+      }
+      res.download(exePath, 'HYSA.exe', (err) => {
+        if (err && !res.headersSent) {
+          res.status(500).json({ error: 'Failed to stream desktop executable' });
+        }
+      });
+    } catch (err: unknown) {
+      const e = err as Error;
+      if (!res.headersSent) {
+        res.status(500).json({ error: e.message });
+      }
+    }
+  });
+
   app.post('/api/run', createEndpointBlocker({ envVar: 'HYSA_ENABLE_DANGEROUS_WEB_ACTIONS', label: 'dangerous' }), async (req, res) => {
     const { command } = req.body as { command: string };
     if (!command) return res.status(400).json({ error: 'Missing command' });
     try {
-      const result = await runCommand(command);
-      res.json(result);
-    } catch (err: unknown) {
-      const e = err as Error;
-      res.json({ stdout: '', stderr: e.message, error: e.message });
+      const { getActiveWorkspaceRoot } = await import('./workspace.js');
+      // Route through the same classifier/approval pipeline as the run_command tool.
+      const toolResult = await runCommandTool.run(
+        { command },
+        { cwd: getActiveWorkspaceRoot(), approved: true, source: 'web' },
+      );
+      if (!toolResult.ok) {
+        return res.status(403).json({ stdout: '', stderr: toolResult.error || 'Command blocked', error: toolResult.error || 'Command blocked' });
+      }
+      const output = toolResult.output as { stdout?: string; stderr?: string } | undefined;
+      res.json({ stdout: (output?.stdout || '').trim(), stderr: (output?.stderr || '').trim() });
+    } catch {
+      res.status(500).json({ stdout: '', stderr: 'Command failed', error: 'Command failed' });
     }
   });
 
@@ -379,13 +626,13 @@ export async function startWebServer(port = 8787, host?: string): Promise<void> 
   });
 
   return new Promise<void>((resolveStart, reject) => {
-    const listenHost = host || (process.env.NODE_ENV === 'production' ? '0.0.0.0' : undefined);
+    const listenHost = host || process.env.HYSA_HOST || (process.env.NODE_ENV === 'production' ? '127.0.0.1' : undefined);
     const server = listenHost
       ? app.listen(port, listenHost, () => {
           console.log(`\n  [HYSA Web] Frontend served on http://${listenHost}:${port}`);
           console.log(`  [HYSA Web] API server listening on port ${port}`);
           console.log(`  [HYSA Web] API routes registered:`);
-          const apiRoutes = ['/api/status', '/api/config', '/api/project/tree', '/api/file', '/api/file/save', '/api/file/preview', '/api/chat', '/api/chat/stream', '/api/chat/continue', '/api/run', '/api/yolo', '/api/image/generate', '/api/image/proxy', '/api/debug/image', '/api/debug/search', '/api/fallback', '/api/download/exe'];
+          const apiRoutes = ['/api/status', '/api/config', '/api/preferences/:userId', '/api/project/tree', '/api/file', '/api/file/save', '/api/file/preview', '/api/chat', '/api/chat/stream', '/api/chat/continue', '/api/agent/resolve-action', '/api/agent/pending-actions', '/api/run', '/api/yolo', '/api/image/generate', '/api/image/proxy', '/api/debug/image', '/api/debug/search', '/api/fallback', '/api/download/exe'];
           for (const r of apiRoutes) console.log(`    · ${r}`);
           console.log(`  [HYSA Web] JSON 404 catch-all active for unmatched /api/*`);
           resolveStart();
@@ -394,7 +641,7 @@ export async function startWebServer(port = 8787, host?: string): Promise<void> 
           console.log(`\n  [HYSA Web] Frontend served on http://localhost:${port}`);
           console.log(`  [HYSA Web] API server listening on port ${port}`);
           console.log(`  [HYSA Web] API routes registered:`);
-          const apiRoutes = ['/api/status', '/api/config', '/api/project/tree', '/api/file', '/api/file/save', '/api/file/preview', '/api/chat', '/api/chat/stream', '/api/chat/continue', '/api/run', '/api/yolo', '/api/image/generate', '/api/image/proxy', '/api/debug/image', '/api/debug/search', '/api/fallback', '/api/download/exe'];
+          const apiRoutes = ['/api/status', '/api/config', '/api/preferences/:userId', '/api/project/tree', '/api/file', '/api/file/save', '/api/file/preview', '/api/chat', '/api/chat/stream', '/api/chat/continue', '/api/agent/resolve-action', '/api/agent/pending-actions', '/api/run', '/api/yolo', '/api/image/generate', '/api/image/proxy', '/api/debug/image', '/api/debug/search', '/api/fallback', '/api/download/exe'];
           for (const r of apiRoutes) console.log(`    · ${r}`);
           console.log(`  [HYSA Web] JSON 404 catch-all active for unmatched /api/*`);
           resolveStart();
