@@ -1,14 +1,82 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import MessageBubble from './components/MessageBubble.js';
+import MessageBubble, { isGhostContent, scrubBracketArtifacts } from './components/MessageBubble.js';
 import SettingsPanel from './components/SettingsPanel.js';
+import DiffViewer, { type PendingAgentAction } from './components/DiffViewer.js';
+import PrivacyPolicy from './components/PrivacyPolicy.js';
+import NaghamCompanion from './components/NaghamCompanion.js';
+import ToolPlanPanel from './components/ToolPlanPanel.js';
+import MultiStepPanel from './components/MultiStepPanel.js';
+import type { AgentPlanAction, AgentActionResult, AgentMultiStepResponse } from './lib/agent-api.js';
+import { planAgentTask, executeAgentPlan, runMultiStepTask } from './lib/agent-api.js';
 
 // --- Types & Interfaces ---
+
+export type HysaModel = 'hysa-3.5-flash' | 'hysa-3.5-pro' | 'hysa-3.5-ultra';
+
+export const MODEL_LABELS: Record<HysaModel, string> = {
+  'hysa-3.5-pro': 'HYSA 3.5 PRO',
+  'hysa-3.5-flash': 'HYSA 3.5 FLASH',
+  'hysa-3.5-ultra': 'HYSA 3.5 ULTRA',
+};
+
+export interface ModelOption {
+  id: HysaModel;
+  title: string;
+  description: string;
+}
+
+export const MODEL_OPTIONS: ModelOption[] = [
+  {
+    id: 'hysa-3.5-pro',
+    title: 'HYSA 3.5 PRO',
+    description: 'Senior code & full-stack architecture',
+  },
+  {
+    id: 'hysa-3.5-flash',
+    title: 'HYSA 3.5 FLASH',
+    description: 'Ultra-fast direct execution',
+  },
+  {
+    id: 'hysa-3.5-ultra',
+    title: 'HYSA 3.5 ULTRA',
+    description: 'Deep multi-step reasoning & complex logic',
+  },
+];
 
 export interface AttachedFile {
   name: string;
   size: number;
   type: string;
   dataUrl?: string;
+  base64?: string;
+}
+
+export interface AgentStepInfo {
+  step: number;
+  tool: string;
+  args?: Record<string, any>;
+}
+
+export interface ActivityStepInfo {
+  step: string;
+  index: number;
+  label: string;
+  status: 'start' | 'done';
+}
+
+export interface ChatAgentPlan {
+  planId: string;
+  planHash: string;
+  actions: AgentPlanAction[];
+  hasBlockedActions: boolean;
+  hasExecutableActions: boolean;
+  results?: AgentActionResult[];
+}
+
+export interface ChatAgentRun {
+  running: boolean;
+  result?: AgentMultiStepResponse;
+  error?: string;
 }
 
 export interface ChatMessage {
@@ -17,6 +85,25 @@ export interface ChatMessage {
   content: string;
   typewriter?: boolean;
   attachments?: AttachedFile[];
+  pendingAction?: PendingAgentAction;
+  agentSteps?: AgentStepInfo[];
+  activitySteps?: ActivityStepInfo[];
+  agentTask?: string;
+  agentPlan?: ChatAgentPlan;
+  agentRun?: ChatAgentRun;
+}
+
+export function upsertActivityStep(
+  steps: ActivityStepInfo[],
+  incoming: ActivityStepInfo
+): ActivityStepInfo[] {
+  const existing = steps.findIndex(s => s.step === incoming.step);
+  if (existing === -1) {
+    return [...steps, incoming].sort((a, b) => a.index - b.index);
+  }
+  const next = [...steps];
+  next[existing] = { ...incoming, step: next[existing].step };
+  return next.sort((a, b) => a.index - b.index);
 }
 
 export interface ChatSession {
@@ -53,11 +140,26 @@ const WORKFLOW = [
   { num: '04', title: 'Run commands safely', desc: 'Tests, linters, and builds -- dangerous commands always ask first.' },
 ];
 
-const GREETING = 'HYSA Code initialized. How can I help you with your codebase today?';
+const PILLARS = [
+  {
+    icon: '🧩',
+    title: 'HIL Architecture',
+    desc: 'Every task starts with a structured planning block — intent, blueprint, safety constraints, and an execution plan — so the model plans before it codes.',
+  },
+  {
+    icon: '🔁',
+    title: 'Self-Correction Loop',
+    desc: 'Generated output is validated automatically. Failing plans and code are reflected back until they pass — no silent broken answers.',
+  },
+  {
+    icon: '💾',
+    title: 'Local & Lightweight',
+    desc: 'Runs on your machine with your own AI providers. No cloud lock-in, no telemetry — your code and conversations never leave your computer.',
+  },
+];
 
-function makeInitMessage(typewriter?: boolean): ChatMessage {
-  return { id: 'init', role: 'assistant', content: GREETING, typewriter: !!typewriter };
-}
+// The CLI/desktop artifact is served by the HYSA web server.
+const CLI_DOWNLOAD_URL = '/api/desktop/download';
 
 // Smart titling for chat sessions
 function generateSessionTitle(prompt: string): string {
@@ -321,23 +423,6 @@ function InstallBlock() {
   );
 }
 
-function TypewriterText({ text, speed = 24 }: { text: string; speed?: number }) {
-  const [displayed, setDisplayed] = useState('');
-  const idx = useRef(0);
-  useEffect(() => {
-    idx.current = 0;
-    setDisplayed('');
-    const timer = setInterval(() => {
-      idx.current += 1;
-      setDisplayed(text.slice(0, idx.current));
-      if (idx.current >= text.length) clearInterval(timer);
-    }, speed);
-    return () => clearInterval(timer);
-  }, [text, speed]);
-  const done = displayed.length >= text.length;
-  return <span>{displayed}{!done && <span className="typewriter-cursor" />}</span>;
-}
-
 function FileChip({ file, onRemove }: { file: AttachedFile; onRemove: () => void }) {
   const kb = (file.size / 1024).toFixed(1);
   return (
@@ -358,16 +443,6 @@ function FileChip({ file, onRemove }: { file: AttachedFile; onRemove: () => void
   );
 }
 
-function BouncingArrow() {
-  return (
-    <div className="bouncing-arrow">
-      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <line x1="12" y1="5" x2="12" y2="19" />
-        <polyline points="19 12 12 19 5 12" />
-      </svg>
-    </div>
-  );
-}
 
 function FadeInSection({ children, id, className }: { children: React.ReactNode; id?: string; className?: string }) {
   const [isVisible, setVisible] = useState(false);
@@ -411,6 +486,9 @@ interface SidebarProps {
   onNewChat: () => void;
   onDeleteSession: (id: string, e: React.MouseEvent) => void;
   onOpenSettings: () => void;
+  onOpenCompanion: () => void;
+  workspace: { path: string; name: string };
+  onPickWorkspace: () => void;
 }
 
 function Sidebar({
@@ -424,9 +502,96 @@ function Sidebar({
   onNewChat,
   onDeleteSession,
   onOpenSettings,
+  onOpenCompanion,
+  workspace,
+  onPickWorkspace,
 }: SidebarProps) {
   if (isCollapsed) {
-    return null;
+    return (
+      <aside className="w-16 min-w-[4rem] bg-[#1e1f20] border-r border-[#2d2f31] flex flex-col justify-between items-center py-4 select-none h-full transition-all duration-200">
+        <div className="flex flex-col items-center gap-4 w-full px-2">
+          <button
+            onClick={onToggleCollapse}
+            className="p-2 rounded-lg text-[#9aa0a6] hover:text-[#e3e3e3] hover:bg-[#282a2c] transition-colors"
+            title="Expand sidebar"
+          >
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
+              <line x1="9" y1="3" x2="9" y2="21" />
+            </svg>
+          </button>
+          <button
+            onClick={onPickWorkspace}
+            className="p-2 rounded-lg text-[#9aa0a6] hover:text-[#e3e3e3] hover:bg-[#282a2c] transition-colors"
+            title={`Active Workspace: ${workspace.path || 'Select folder'}`}
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-amber-400">
+              <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+            </svg>
+          </button>
+          <button
+            onClick={onNewChat}
+            className="p-2.5 rounded-xl bg-[#282a2c] hover:bg-[#333538] text-[#e3e3e3] transition-colors border border-[#37393b]"
+            title="New Chat"
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+              <line x1="12" y1="5" x2="12" y2="19" />
+              <line x1="5" y1="12" x2="19" y2="12" />
+            </svg>
+          </button>
+          <div className="w-8 h-px bg-[#2d2f31] my-1" />
+          <button
+            onClick={() => onTabChange('chat')}
+            className={`p-2 rounded-lg transition-colors ${
+              activeTab === 'chat'
+                ? 'bg-[#282a2c] text-[#e3e3e3]'
+                : 'text-[#9aa0a6] hover:text-[#e3e3e3] hover:bg-[#282a2c]'
+            }`}
+            title="Chat"
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+            </svg>
+          </button>
+          <button
+            onClick={() => onTabChange('images')}
+            className={`p-2 rounded-lg transition-colors ${
+              activeTab === 'images'
+                ? 'bg-[#282a2c] text-[#e3e3e3]'
+                : 'text-[#9aa0a6] hover:text-[#e3e3e3] hover:bg-[#282a2c]'
+            }`}
+            title="Image Studio"
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
+              <circle cx="8.5" cy="8.5" r="1.5" />
+              <polyline points="21 15 16 10 5 21" />
+            </svg>
+          </button>
+          <button
+            onClick={onOpenCompanion}
+            className="p-2 rounded-lg text-[#9aa0a6] hover:text-[#e3e3e3] hover:bg-[#282a2c] transition-colors"
+            title="Nagham Companion"
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M12 3l1.9 5.7L19.6 10l-5.7 1.9L12 17.6l-1.9-5.7L4.4 10l5.7-1.9z" />
+            </svg>
+          </button>
+        </div>
+        <div className="flex flex-col items-center gap-2 w-full px-2">
+          <button
+            onClick={onOpenSettings}
+            className="p-2 rounded-lg text-[#9aa0a6] hover:text-[#e3e3e3] hover:bg-[#282a2c] transition-colors"
+            title="Settings"
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <circle cx="12" cy="12" r="3" />
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" />
+            </svg>
+          </button>
+        </div>
+      </aside>
+    );
   }
 
   return (
@@ -450,10 +615,33 @@ function Sidebar({
           </button>
         </div>
 
+        {/* Active Workspace Selector */}
+        <div className="mt-3 p-2 rounded-xl bg-[#282a2c]/60 border border-[#37393b] flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 overflow-hidden min-w-0">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className={`flex-shrink-0 ${workspace.path ? 'text-amber-400' : 'text-amber-300'}`}>
+              <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+            </svg>
+            <div className="overflow-hidden min-w-0">
+              <div className="text-[9px] text-neutral-400 font-mono leading-none tracking-wider uppercase">Workspace</div>
+              <div className={`text-xs font-mono truncate mt-0.5 ${workspace.path ? 'text-neutral-200' : 'text-neutral-400 italic'}`} title={workspace.path || 'No Workspace Selected — Click Open to choose a project folder'}>
+                {workspace.path ? workspace.name : 'No Workspace Selected'}
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onPickWorkspace}
+            className="px-2.5 py-1 rounded-lg bg-[#1e1f20] hover:bg-[#333538] border border-[#37393b] text-xs font-mono font-medium text-neutral-200 hover:text-white transition cursor-pointer flex-shrink-0"
+            title="Open native Windows folder picker"
+          >
+            Open
+          </button>
+        </div>
+
         {/* + New Chat Action */}
         <button
           onClick={onNewChat}
-          className="w-full mt-3 flex items-center gap-2.5 px-3.5 py-2 rounded-xl bg-[#282a2c] hover:bg-[#333538] text-[#e3e3e3] text-sm font-medium transition-colors border border-[#37393b]"
+          className="w-full mt-2 flex items-center gap-2.5 px-3.5 py-2 rounded-xl bg-[#282a2c] hover:bg-[#333538] text-[#e3e3e3] text-sm font-medium transition-colors border border-[#37393b]"
         >
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
             <line x1="12" y1="5" x2="12" y2="19" />
@@ -493,6 +681,16 @@ function Sidebar({
           </svg>
           <span>Images</span>
           <span className="ml-auto text-[10px] px-1.5 py-0.2 rounded bg-indigo-900/50 text-indigo-300 font-normal">Studio</span>
+        </button>
+        <button
+          onClick={onOpenCompanion}
+          className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm transition-colors text-[#9aa0a6] hover:text-[#e3e3e3] hover:bg-[#252729]"
+        >
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+            <path d="M12 3l1.9 5.7L19.6 10l-5.7 1.9L12 17.6l-1.9-5.7L4.4 10l5.7-1.9z" />
+          </svg>
+          <span>Nagham</span>
+          <span className="ml-auto text-[10px] px-1.5 py-0.2 rounded bg-purple-900/50 text-purple-300 font-normal">Companion</span>
         </button>
       </div>
 
@@ -539,26 +737,39 @@ function Sidebar({
       </div>
 
       {/* Pinned Footer */}
-      <div className="p-3 border-t border-[#2d2f31] flex items-center justify-between">
-        <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-full bg-[#37393b] flex items-center justify-center font-semibold text-sm text-[#e3e3e3] border border-[#444746]">
-            H
+      <div className="p-3 border-t border-[#2d2f31] flex flex-col gap-2">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-full bg-[#37393b] flex items-center justify-center font-semibold text-sm text-[#e3e3e3] border border-[#444746]">
+              H
+            </div>
+            <div className="flex flex-col">
+              <span className="text-xs font-medium text-[#e3e3e3]">HYSA User</span>
+              <span className="text-[10px] text-[#9aa0a6]">Workspace Active</span>
+            </div>
           </div>
-          <div className="flex flex-col">
-            <span className="text-xs font-medium text-[#e3e3e3]">HYSA User</span>
-            <span className="text-[10px] text-[#9aa0a6]">Workspace Active</span>
-          </div>
+          <button
+            onClick={onOpenSettings}
+            className="p-2 rounded-lg text-[#9aa0a6] hover:text-[#e3e3e3] hover:bg-[#282a2c] transition-colors"
+            title="Open Settings"
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <circle cx="12" cy="12" r="3" />
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" />
+            </svg>
+          </button>
         </div>
-        <button
-          onClick={onOpenSettings}
-          className="p-2 rounded-lg text-[#9aa0a6] hover:text-[#e3e3e3] hover:bg-[#282a2c] transition-colors"
-          title="Open Settings"
+        <a
+          href="/api/desktop/download"
+          download="HYSA.exe"
+          className="flex items-center justify-center gap-2 w-full py-1.5 px-2 rounded-lg bg-[#282a2c] hover:bg-[#333538] border border-[#37393b] text-xs font-mono text-neutral-300 hover:text-white transition select-none cursor-pointer"
+          title="Download standalone Windows .exe"
         >
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-            <circle cx="12" cy="12" r="3" />
-            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" />
+          <svg className="w-3.5 h-3.5 text-neutral-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
           </svg>
-        </button>
+          Download Desktop App (.exe)
+        </a>
       </div>
     </aside>
   );
@@ -567,16 +778,12 @@ function Sidebar({
 // --- Images & Templates Studio View ---
 
 interface ImagesStudioViewProps {
-  isSidebarCollapsed: boolean;
-  onToggleSidebar: () => void;
   onUsePrompt: (prompt: string) => void;
   theme: string;
   toggleTheme: () => void;
 }
 
 function ImagesStudioView({
-  isSidebarCollapsed,
-  onToggleSidebar,
   onUsePrompt,
   theme,
   toggleTheme,
@@ -588,18 +795,6 @@ function ImagesStudioView({
       {/* Studio Header */}
       <header className="h-14 border-b border-[#2d2f31] flex items-center justify-between px-6 bg-[#1e1f20] text-[#e3e3e3] select-none">
         <div className="flex items-center gap-3">
-          {isSidebarCollapsed && (
-            <button
-              onClick={onToggleSidebar}
-              className="p-1.5 rounded-lg text-[#9aa0a6] hover:text-[#e3e3e3] hover:bg-[#282a2c] transition-colors"
-              title="Expand sidebar"
-            >
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
-                <line x1="9" y1="3" x2="9" y2="21" />
-              </svg>
-            </button>
-          )}
           <span className="font-semibold text-base">Image Studio</span>
           <span className="text-xs text-[#9aa0a6] hidden sm:inline">&mdash; Generation templates & visual prompts</span>
         </div>
@@ -685,37 +880,87 @@ function ImagesStudioView({
 // --- Main Chat Area Component ---
 
 interface MainChatAreaProps {
-  isSidebarCollapsed: boolean;
-  onToggleSidebar: () => void;
   messages: ChatMessage[];
   onSendMessage: (text: string, files: AttachedFile[]) => Promise<void>;
   isTyping: boolean;
+  pipelineStage: string | null;
   sessionTitle: string;
   theme: string;
   toggleTheme: () => void;
   input: string;
   setInput: (val: string) => void;
+  selectedModel: HysaModel;
+  onSelectModel: (model: HysaModel) => void;
+  onResolveAction?: (actionId: string, approved: boolean) => Promise<void>;
+  resolvingActionIds?: Set<string>;
+  onExecuteAgentPlan?: (
+    assistantId: string,
+    planId: string,
+    planHash: string,
+    approvedActionIds: string[],
+    rejectedActionIds: string[]
+  ) => Promise<AgentActionResult[]>;
+  onRunMultiStep?: (assistantId: string, task: string) => Promise<void>;
+  yoloMode: boolean;
+  onToggleYolo: (enabled: boolean) => void;
+  workspace: { path: string; name: string };
+  onPickWorkspace: () => void;
 }
 
+const PIPELINE_STAGE_LABELS: Record<string, string> = {
+  extracting: 'Extracting search query...',
+  searching: 'Searching the web...',
+  synthesizing: 'Synthesizing sources...',
+  planning: 'Planning...',
+  refining: 'Refining & Verifying...',
+  complete: '',
+};
+
 function MainChatArea({
-  isSidebarCollapsed,
-  onToggleSidebar,
   messages,
   onSendMessage,
   isTyping,
+  pipelineStage,
   sessionTitle,
   theme,
   toggleTheme,
   input,
   setInput,
+  selectedModel,
+  onSelectModel,
+  onResolveAction,
+  resolvingActionIds,
+  onExecuteAgentPlan,
+  onRunMultiStep,
+  yoloMode,
+  onToggleYolo,
+  workspace,
+  onPickWorkspace,
 }: MainChatAreaProps) {
   const [attachedFiles, setAttachedFiles] = useState<AttachedFile[]>([]);
   const [isListening, setIsListening] = useState(false);
+  const [isModelMenuOpen, setIsModelMenuOpen] = useState(false);
+  const modelMenuRef = useRef<HTMLDivElement>(null);
   const recognitionRef = useRef<any>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const isDark = theme === 'dark';
+
+  // Close model menu when clicking outside
+  useEffect(() => {
+    function handleClickOutside(e: MouseEvent) {
+      if (modelMenuRef.current && !modelMenuRef.current.contains(e.target as Node)) {
+        setIsModelMenuOpen(false);
+      }
+    }
+    if (isModelMenuOpen) {
+      document.addEventListener('mousedown', handleClickOutside);
+    }
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+    };
+  }, [isModelMenuOpen]);
 
   // Auto-resize textarea dynamically
   useEffect(() => {
@@ -739,11 +984,14 @@ function MainChatArea({
           return new Promise<AttachedFile>(resolve => {
             const reader = new FileReader();
             reader.onload = ev => {
+              const dataUrl = ev.target?.result as string;
+              const base64 = dataUrl && dataUrl.includes(',') ? dataUrl.split(',')[1] : (dataUrl || undefined);
               resolve({
                 name: f.name,
                 size: f.size,
                 type: f.type,
-                dataUrl: ev.target?.result as string,
+                dataUrl,
+                base64,
               });
             };
             reader.readAsDataURL(f);
@@ -803,7 +1051,8 @@ function MainChatArea({
     if (e) e.preventDefault();
     if (!input.trim() && attachedFiles.length === 0) return;
     if (isTyping) return;
-    const textToSend = input;
+    const hasImage = attachedFiles.some(f => f.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp|svg)$/i.test(f.name));
+    const textToSend = input.trim() || (hasImage ? 'Analyze and describe this image directly.' : '');
     const filesToSend = [...attachedFiles];
     setInput('');
     setAttachedFiles([]);
@@ -825,26 +1074,39 @@ function MainChatArea({
       {/* Header - Strictly NO model dropdowns */}
       <header className="h-14 border-b border-[#2d2f31] flex items-center justify-between px-6 bg-[#1e1f20] text-[#e3e3e3] select-none">
         <div className="flex items-center gap-3">
-          {isSidebarCollapsed && (
-            <button
-              onClick={onToggleSidebar}
-              className="p-1.5 rounded-lg text-[#9aa0a6] hover:text-[#e3e3e3] hover:bg-[#282a2c] transition-colors"
-              title="Expand sidebar"
-            >
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
-                <line x1="9" y1="3" x2="9" y2="21" />
-              </svg>
-            </button>
-          )}
           <span className="font-semibold text-base truncate max-w-xs">{sessionTitle || 'HYSA Chat'}</span>
-          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 text-xs font-medium border border-emerald-500/20">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-            Connected
+          <span className="px-2.5 py-0.5 rounded-full text-xs font-mono font-medium bg-[#1e1f20] border border-[#2d2f31] text-[#e3e3e3] select-none tracking-wide">
+            {MODEL_LABELS[selectedModel] || 'HYSA 3.5 PRO'}
           </span>
+          <button
+            type="button"
+            onClick={onPickWorkspace}
+            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-mono transition cursor-pointer max-w-[240px] truncate select-none ${
+              workspace.path
+                ? 'bg-[#282a2c] hover:bg-[#333538] border-[#37393b] text-neutral-300 hover:text-white'
+                : 'bg-amber-500/10 hover:bg-amber-500/20 border-amber-500/30 text-amber-300'
+            }`}
+            title={workspace.path ? `Active Workspace: ${workspace.path}\nClick to switch project folder` : 'No Workspace Selected — Click Open to choose a project folder'}
+          >
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className={`flex-shrink-0 ${workspace.path ? 'text-amber-400' : 'text-amber-300 animate-pulse'}`}>
+              <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+            </svg>
+            <span className="truncate">{workspace.path ? workspace.name : 'Open Folder'}</span>
+          </button>
         </div>
 
         <div className="flex items-center gap-2">
+          <a
+            href="/api/desktop/download"
+            download="HYSA.exe"
+            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#242628] hover:bg-[#2f3134] border border-[#37393b] text-xs font-mono font-medium text-neutral-200 transition select-none cursor-pointer"
+            title="Download HYSA Desktop .exe"
+          >
+            <svg className="w-3.5 h-3.5 text-neutral-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+            </svg>
+            Download .exe
+          </a>
           <button
             onClick={toggleTheme}
             className="p-2 rounded-lg text-[#9aa0a6] hover:text-[#e3e3e3] hover:bg-[#252729] transition-colors"
@@ -866,59 +1128,152 @@ function MainChatArea({
       </header>
 
       {/* Message List */}
-      <div className="flex-1 overflow-y-auto px-4 py-6 max-w-3xl w-full mx-auto space-y-4">
-        {messages
-          .filter(msg => {
-            const text = (msg?.content || '').trim();
-            return text !== '' && text !== '< >' && text !== '<>' && !text.includes('<>');
-          })
-          .map(msg => (
-            <div key={msg.id} className="chat-message-fade-in w-full">
-              <MessageBubble
-                kind={msg.role === 'assistant' ? 'assistant' : 'user'}
-                content={msg.content}
-                streaming={isTyping && msg.role === 'assistant' && msg.content === ''}
-              />
-              {msg.attachments && msg.attachments.length > 0 && (
-                <div
-                  className={`mt-2 flex gap-2 flex-wrap ${
-                    msg.role === 'user' ? 'justify-end' : 'justify-start'
-                  }`}
-                >
-                  {msg.attachments.map((f, i) => {
-                    if (f.type.startsWith('image/') && f.dataUrl) {
-                      return (
-                        <img
-                          key={i}
-                          src={f.dataUrl}
-                          alt={f.name}
-                          className="max-w-[200px] max-h-[200px] rounded-xl border border-[#2d2f31] object-cover shadow-sm"
-                        />
-                      );
-                    }
-                    return (
-                      <span
-                        key={i}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#1e1f20] text-xs text-[#e3e3e3] border border-[#2d2f31]"
-                      >
-                        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                          <polyline points="14 2 14 8 20 8" />
-                        </svg>
-                        {f.name}
-                      </span>
-                    );
-                  })}
-                </div>
-              )}
+      <div className="chat-viewport messages-container flex-1 overflow-y-auto px-4 py-6 max-w-4xl w-full mx-auto space-y-4">
+        {messages.length === 0 ? (
+          <div className="h-full min-h-[300px] flex flex-col items-center justify-center text-center px-4 select-none">
+            <div className="w-12 h-12 rounded-2xl bg-[#1e1f20] border border-[#2d2f31] flex items-center justify-center mb-4 text-[#e3e3e3] shadow-lg">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <polyline points="16 18 22 12 16 6" />
+                <polyline points="8 6 2 12 8 18" />
+              </svg>
             </div>
-          ))}
+            <h2 className="text-base font-semibold text-[#e3e3e3] mb-1 tracking-wide">HYSA Frontier Engine</h2>
+            <p className="text-xs text-[#9aa0a6] max-w-md mb-6 leading-relaxed">
+              Sovereign assistant. Direct technical solutions, targeted diffs, zero slop.
+            </p>
+
+            {/* Quick starter suggestions - strictly rendered only when messages.length === 0 */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 w-full max-w-lg">
+              {[
+                { title: 'System Architecture', prompt: 'Explain the architecture and data flow of this project.' },
+                { title: 'Security & Errors', prompt: 'Audit error handling, edge cases, and security boundaries.' },
+                { title: 'Optimize Codebase', prompt: 'Review performance bottlenecks and recommend targeted refactors.' },
+              ].map((s, idx) => (
+                <button
+                  key={idx}
+                  type="button"
+                  onClick={() => setInput(s.prompt)}
+                  className="p-3 rounded-xl bg-[#1e1f20] hover:bg-[#252729] border border-[#2d2f31] hover:border-[#444746] text-left transition flex flex-col group cursor-pointer"
+                >
+                  <span className="text-xs font-mono font-medium text-[#e3e3e3] group-hover:text-white mb-1">{s.title}</span>
+                  <span className="text-[11px] text-[#9aa0a6] line-clamp-2 leading-relaxed">{s.prompt}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : (
+          messages
+            .filter(msg => {
+              const isStreamingPlaceholder = isTyping && msg.role === 'assistant' && msg.content === '';
+              if (isStreamingPlaceholder) return true;
+              return !isGhostContent(msg?.content);
+            })
+            .map(msg => (
+              <div key={msg.id} className="chat-message-fade-in w-full">
+                {pipelineStage && PIPELINE_STAGE_LABELS[pipelineStage] && (
+                  <div className="my-2 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#1e1f20] border border-amber-500/30 text-neutral-300 font-mono text-[11px] select-none shadow-sm">
+                    <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
+                    <span className="text-amber-300 font-semibold">{PIPELINE_STAGE_LABELS[pipelineStage]}</span>
+                  </div>
+                )}
+                <MessageBubble
+                  kind={msg.role === 'assistant' ? 'assistant' : 'user'}
+                  content={msg.content}
+                  streaming={isTyping && msg.role === 'assistant' && msg.content === ''}
+                  pipelineStage={pipelineStage}
+                  activitySteps={msg.activitySteps}
+                />
+                {msg.agentSteps && msg.agentSteps.length > 0 && (
+                  <div className="my-2 flex flex-wrap gap-1.5 font-mono text-[11px]">
+                    {msg.agentSteps.map((st, i) => (
+                      <div
+                        key={i}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#1e1f20] border border-[#2d2f31] text-neutral-300 select-none shadow-sm"
+                      >
+                        <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+                        <span className="text-neutral-400">Step {st.step}:</span>
+                        <span className="text-amber-300 font-semibold">{st.tool}</span>
+                        {st.args && (st.args.path || st.args.filePath || st.args.query) && (
+                          <span className="text-neutral-400 truncate max-w-[200px]">
+                            {st.args.path || st.args.filePath || `"${st.args.query}"`}
+                          </span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {msg.pendingAction && (
+                  <DiffViewer
+                    action={msg.pendingAction}
+                    onResolve={onResolveAction}
+                    isResolving={resolvingActionIds?.has(msg.pendingAction.actionId)}
+                  />
+                )}
+                {msg.agentPlan && msg.agentPlan.actions.length > 0 && (
+                  <ToolPlanPanel
+                    planId={msg.agentPlan.planId}
+                    planHash={msg.agentPlan.planHash}
+                    actions={msg.agentPlan.actions}
+                    hasBlockedActions={msg.agentPlan.hasBlockedActions}
+                    hasExecutableActions={msg.agentPlan.hasExecutableActions}
+                    onExecute={(planId, planHash, approved, rejected) =>
+                      onExecuteAgentPlan
+                        ? onExecuteAgentPlan(msg.id, planId, planHash, approved, rejected)
+                        : Promise.resolve([])
+                    }
+                  />
+                )}
+                {(msg.agentRun || (msg.agentPlan && msg.agentPlan.actions.length > 0)) && (
+                  <MultiStepPanel
+                    task={msg.agentTask || ''}
+                    running={msg.agentRun?.running ?? false}
+                    result={msg.agentRun?.result}
+                    error={msg.agentRun?.error}
+                    hasPlanActions={(msg.agentPlan?.actions.length ?? 0) > 0}
+                    onRun={() => onRunMultiStep && onRunMultiStep(msg.id, msg.agentTask || '')}
+                  />
+                )}
+                {msg.attachments && msg.attachments.length > 0 && (
+                  <div
+                    className={`mt-2 flex gap-2 flex-wrap ${
+                      msg.role === 'user' ? 'justify-end' : 'justify-start'
+                    }`}
+                  >
+                    {msg.attachments.map((f, i) => {
+                      if (f.type.startsWith('image/') && f.dataUrl) {
+                        return (
+                          <img
+                            key={i}
+                            src={f.dataUrl}
+                            alt={f.name}
+                            className="max-w-[200px] max-h-[200px] rounded-xl border border-[#2d2f31] object-cover shadow-sm"
+                          />
+                        );
+                      }
+                      return (
+                        <span
+                          key={i}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#1e1f20] text-xs text-[#e3e3e3] border border-[#2d2f31]"
+                        >
+                          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                            <polyline points="14 2 14 8 20 8" />
+                          </svg>
+                          {f.name}
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            ))
+        )}
         <div ref={endRef} />
       </div>
 
-      {/* Input Area - Centered max-w-3xl, auto-resizing textarea, paperclip, mic, send */}
+      {/* Input Area - Centered max-w-4xl, auto-resizing textarea, paperclip, mic, send */}
       <div className="p-4 w-full">
-        <div className="max-w-3xl w-full mx-auto">
+        <div className="max-w-4xl w-full mx-auto">
           {attachedFiles.length > 0 && (
             <div className="flex flex-wrap gap-2 mb-2 px-1">
               {attachedFiles.map((f, i) => (
@@ -941,8 +1296,8 @@ function MainChatArea({
 
             {/* Bottom action controls */}
             <div className="flex items-center justify-between pt-2 mt-1 border-t border-[#252729]/60">
-              {/* Left Action: Paperclip Attachment */}
-              <div className="flex items-center gap-1">
+              {/* Left Action: Paperclip Attachment & Model Selector Dropdown */}
+              <div className="flex items-center gap-2">
                 <input
                   type="file"
                   ref={fileInputRef}
@@ -959,6 +1314,69 @@ function MainChatArea({
                   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                     <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
                   </svg>
+                </button>
+
+                {/* Interactive Model Selector Dropdown */}
+                <div className="relative" ref={modelMenuRef}>
+                  <button
+                    type="button"
+                    onClick={() => setIsModelMenuOpen(prev => !prev)}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#1e1f20] hover:bg-[#282a2c] border border-[#2d2f31] text-xs font-mono font-medium text-[#e3e3e3] transition cursor-pointer select-none tracking-wide"
+                    title="Select AI Model"
+                  >
+                    <span>{MODEL_LABELS[selectedModel] || 'HYSA 3.5 PRO'}</span>
+                    <svg
+                      width="12"
+                      height="12"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      className={`transition-transform duration-150 ${isModelMenuOpen ? 'rotate-180' : ''}`}
+                    >
+                      <path d="M6 9l6 6 6-6" />
+                    </svg>
+                  </button>
+
+                  {isModelMenuOpen && (
+                    <div className="absolute bottom-full mb-2 left-0 w-64 bg-[#1e1f20] border border-[#2d2f31] rounded-xl shadow-2xl p-1.5 z-50 flex flex-col gap-1">
+                      {MODEL_OPTIONS.map(opt => {
+                        const isSelected = selectedModel === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => {
+                              onSelectModel(opt.id);
+                              setIsModelMenuOpen(false);
+                            }}
+                            className={`px-3 py-2 rounded-lg text-left transition cursor-pointer flex flex-col ${
+                              isSelected
+                                ? 'bg-[#282a2c] border border-[#37393b] text-white'
+                                : 'hover:bg-[#202224] text-neutral-300'
+                            }`}
+                          >
+                            <span className="text-xs font-mono font-medium tracking-wide">{opt.title}</span>
+                            <span className="text-[10px] text-neutral-400 mt-0.5">{opt.description}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {/* YOLO Mode Toggle */}
+                <button
+                  type="button"
+                  onClick={() => onToggleYolo(!yoloMode)}
+                  className={`px-2.5 py-1 rounded-lg border text-xs font-mono font-medium transition cursor-pointer select-none ${
+                    yoloMode
+                      ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                      : 'bg-[#1e1f20] text-neutral-400 border-[#2d2f31] hover:text-neutral-200'
+                  }`}
+                  title={yoloMode ? 'YOLO Mode Active: auto-execute edits' : 'Safe Mode: requires manual approval'}
+                >
+                  {yoloMode ? '⚡ YOLO: ON' : '🛡️ YOLO: OFF'}
                 </button>
               </div>
 
@@ -1013,29 +1431,48 @@ function MainChatArea({
 // --- Main App Export ---
 
 export default function App() {
-  const [view, setView] = useState<'chat' | 'landing'>('chat');
+  const [view, setView] = useState<'chat' | 'landing' | 'privacy' | 'companion'>('chat');
   const [activeTab, setActiveTab] = useState<'chat' | 'images'>('chat');
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [theme, setTheme] = useState(() => localStorage.getItem('theme') || 'dark');
+  const [selectedModel, setSelectedModel] = useState<HysaModel>(
+    () => (localStorage.getItem('hysa_selected_model') as HysaModel) || 'hysa-3.5-pro'
+  );
+  const [yoloMode, setYoloMode] = useState<boolean>(
+    () => localStorage.getItem('hysa_yolo_mode') === 'true'
+  );
 
   // Input state shared for Studio -> Chat prefilling
   const [chatInput, setChatInput] = useState('');
 
-  // Sessions state with localStorage persistence
+  // Sessions state with localStorage persistence & ghost message sanitization
   const [sessions, setSessions] = useState<ChatSession[]>(() => {
     try {
       const saved = localStorage.getItem('hysa_sessions');
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          const sanitized = parsed.map((s: ChatSession) => {
+            const cleanedMsgs = (s.messages || []).filter(m => {
+              if (m?.id === 'init') return false;
+              if (isGhostContent(m?.content)) return false;
+              return true;
+            });
+            return {
+              ...s,
+              messages: cleanedMsgs,
+            };
+          });
+          return sanitized;
+        }
       }
     } catch {}
     return [
       {
         id: 'session-default',
         title: 'New Conversation',
-        messages: [makeInitMessage(true)],
+        messages: [],
         createdAt: Date.now(),
       },
     ];
@@ -1046,6 +1483,57 @@ export default function App() {
   });
 
   const [isTyping, setIsTyping] = useState(false);
+  const [pipelineStage, setPipelineStage] = useState<string | null>(null);
+  const [workspace, setWorkspace] = useState<{ path: string; name: string }>({ path: '', name: '' });
+
+  // Initial workspace detection (empty by default)
+  useEffect(() => {
+    fetch('/api/workspace/current')
+      .then(res => res.json())
+      .then(data => {
+        if (data && data.ok && data.selected && data.path) {
+          setWorkspace({ path: data.path, name: data.name });
+        } else {
+          setWorkspace({ path: '', name: '' });
+        }
+      })
+      .catch(() => {
+        setWorkspace({ path: '', name: '' });
+      });
+  }, []);
+
+  const handlePickWorkspace = useCallback(async () => {
+    try {
+      const desktopApi = (window as any).hysaDesktop;
+      let folder: string | null = null;
+
+      // Prefer the native Electron folder dialog when running in the desktop app.
+      if (desktopApi && typeof desktopApi.pickFolder === 'function') {
+        folder = await desktopApi.pickFolder();
+      } else {
+        // Browser mode: fall back to the server-side picker (PowerShell dialog in Windows).
+        const res = await fetch('/api/workspace/select', { method: 'POST' });
+        const data = await res.json();
+        folder = data && data.ok && data.path ? data.path : null;
+      }
+
+      if (!folder) return;
+
+      // Always commit through the server so the workspace root is validated
+      // and process.cwd() is switched server-side.
+      const res = await fetch('/api/workspace/set-folder', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: folder }),
+      });
+      const data = await res.json();
+      if (data && data.ok && data.path) {
+        setWorkspace({ path: data.path, name: data.name });
+      }
+    } catch (err) {
+      console.error('Failed to select workspace folder:', err);
+    }
+  }, []);
 
   // Sync sessions to localStorage
   useEffect(() => {
@@ -1053,6 +1541,20 @@ export default function App() {
       localStorage.setItem('hysa_sessions', JSON.stringify(sessions));
     } catch {}
   }, [sessions]);
+
+  // Model selection persistence
+  useEffect(() => {
+    try {
+      localStorage.setItem('hysa_selected_model', selectedModel);
+    } catch {}
+  }, [selectedModel]);
+
+  // YOLO Mode persistence
+  useEffect(() => {
+    try {
+      localStorage.setItem('hysa_yolo_mode', String(yoloMode));
+    } catch {}
+  }, [yoloMode]);
 
   // Theme synchronization
   useEffect(() => {
@@ -1068,9 +1570,14 @@ export default function App() {
 
   const toggleTheme = () => setTheme(prev => (prev === 'light' ? 'dark' : 'light'));
 
-  // Hash-based landing page routing
+  // Hash-based landing/privacy page routing
   useEffect(() => {
-    const handleHash = () => setView(window.location.hash === '#/landing' ? 'landing' : 'chat');
+    const handleHash = () => {
+      if (window.location.hash === '#/landing') setView('landing');
+      else if (window.location.hash === '#/privacy') setView('privacy');
+      else if (window.location.hash === '#/companion') setView('companion');
+      else setView('chat');
+    };
     window.addEventListener('hashchange', handleHash);
     handleHash();
     return () => window.removeEventListener('hashchange', handleHash);
@@ -1081,23 +1588,39 @@ export default function App() {
     setView('chat');
   };
 
+  const navigateToLanding = () => {
+    window.location.hash = '#/landing';
+    setView('landing');
+  };
+
+  const navigateToPrivacy = () => {
+    window.location.hash = '#/privacy';
+    setView('privacy');
+  };
+
+  const navigateToCompanion = () => {
+    window.location.hash = '#/companion';
+    setView('companion');
+  };
+
   const scrollToSection = (id: string) => {
     document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' });
   };
 
   const activeSession = sessions.find(s => s.id === currentSessionId) || sessions[0];
-  const activeMessages = activeSession?.messages || [makeInitMessage(false)];
+  const activeMessages = activeSession?.messages || [];
 
   const handleNewChat = () => {
     const newSession: ChatSession = {
       id: `session-${Date.now()}`,
       title: 'New Conversation',
-      messages: [makeInitMessage(false)],
+      messages: [],
       createdAt: Date.now(),
     };
     setSessions(prev => [newSession, ...prev]);
     setCurrentSessionId(newSession.id);
     setActiveTab('chat');
+    setChatInput('');
   };
 
   const handleDeleteSession = (id: string, e: React.MouseEvent) => {
@@ -1110,13 +1633,158 @@ export default function App() {
     }
   };
 
+  // Session switch with enforced ghost-message filter: drops any bracket-only
+  // artifact message immediately when its session becomes active, and writes
+  // the scrubbed sessions back to localStorage via the persistence effect.
+  const handleSelectSession = (id: string) => {
+    setSessions(prev =>
+      prev.map(s =>
+        s.id === id
+          ? { ...s, messages: (s.messages || []).filter(m => m?.id === 'init' ? false : !isGhostContent(m?.content)) }
+          : s
+      )
+    );
+    setCurrentSessionId(id);
+    setChatInput('');
+  };
+
+  const [resolvingActionIds, setResolvingActionIds] = useState<Set<string>>(new Set());
+
+  const handleResolveAction = async (actionId: string, approved: boolean) => {
+    setResolvingActionIds(prev => new Set(prev).add(actionId));
+    try {
+      const res = await fetch('/api/agent/resolve-action', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ actionId, approved }),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        setSessions(prev =>
+          prev.map(s => ({
+            ...s,
+            messages: s.messages.map(m =>
+              m.pendingAction && m.pendingAction.actionId === actionId
+                ? {
+                    ...m,
+                    pendingAction: {
+                      ...m.pendingAction,
+                      status: approved ? 'approved' : 'rejected',
+                    },
+                  }
+                : m
+            ),
+          }))
+        );
+      }
+    } catch (err) {
+      console.error('Failed to resolve action:', err);
+    } finally {
+      setResolvingActionIds(prev => {
+        const next = new Set(prev);
+        next.delete(actionId);
+        return next;
+      });
+    }
+  };
+
+  const planAfterStream = useCallback(async (assistantId: string, task: string) => {
+    try {
+      const plan = await planAgentTask(task);
+      if (!plan.actions || plan.actions.length === 0) return;
+      setSessions(prev =>
+        prev.map(s => ({
+          ...s,
+          messages: s.messages.map(m =>
+            m.id === assistantId
+              ? {
+                  ...m,
+                  agentPlan: {
+                    planId: plan.planId,
+                    planHash: plan.planHash,
+                    actions: plan.actions,
+                    hasBlockedActions: plan.hasBlockedActions,
+                    hasExecutableActions: plan.hasExecutableActions,
+                  },
+                }
+              : m
+          ),
+        }))
+      );
+    } catch (err) {
+      console.error('Failed to plan agent actions:', err);
+    }
+  }, []);
+
+  const handleExecuteAgentPlan = useCallback(
+    async (assistantId: string, planId: string, planHash: string, approvedActionIds: string[], rejectedActionIds: string[]): Promise<AgentActionResult[]> => {
+      const res = await executeAgentPlan(planId, planHash, approvedActionIds, rejectedActionIds);
+      setSessions(prev =>
+        prev.map(s => ({
+          ...s,
+          messages: s.messages.map(m =>
+            m.id === assistantId && m.agentPlan
+              ? { ...m, agentPlan: { ...m.agentPlan, results: res.results } }
+              : m
+          ),
+        }))
+      );
+      return res.results;
+    },
+    []
+  );
+
+  const handleRunMultiStep = useCallback(async (assistantId: string, task: string) => {
+    setSessions(prev =>
+      prev.map(s => ({
+        ...s,
+        messages: s.messages.map(m =>
+          m.id === assistantId ? { ...m, agentRun: { running: true } } : m
+        ),
+      }))
+    );
+    try {
+      const result = await runMultiStepTask(task);
+      setSessions(prev =>
+        prev.map(s => ({
+          ...s,
+          messages: s.messages.map(m =>
+            m.id === assistantId
+              ? { ...m, agentRun: { running: false, result } }
+              : m
+          ),
+        }))
+      );
+    } catch (err) {
+      setSessions(prev =>
+        prev.map(s => ({
+          ...s,
+          messages: s.messages.map(m =>
+            m.id === assistantId
+              ? {
+                  ...m,
+                  agentRun: {
+                    running: false,
+                    error: err instanceof Error ? err.message : String(err),
+                  },
+                }
+              : m
+          ),
+        }))
+      );
+    }
+  }, []);
+
   const handleSendMessage = async (text: string, files: AttachedFile[]) => {
     if (!text.trim() && files.length === 0) return;
+
+    const hasImage = files.some(f => f.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp|svg)$/i.test(f.name));
+    const promptText = text.trim() || (hasImage ? 'Analyze and describe this image directly.' : '');
 
     const userMsg: ChatMessage = {
       id: `u-${Date.now()}`,
       role: 'user',
-      content: text,
+      content: promptText,
       attachments: files.length > 0 ? [...files] : undefined,
     };
 
@@ -1127,7 +1795,7 @@ export default function App() {
     // Compute updated session title if first prompt
     let updatedTitle = activeSession.title;
     if (updatedTitle === 'New Conversation' || !updatedTitle) {
-      updatedTitle = generateSessionTitle(text);
+      updatedTitle = generateSessionTitle(promptText);
     }
 
     setSessions(prev =>
@@ -1140,7 +1808,7 @@ export default function App() {
 
     setIsTyping(true);
     const assistantId = `a-${Date.now()}`;
-    const initialAssistantMsg: ChatMessage = { id: assistantId, role: 'assistant', content: '' };
+    const initialAssistantMsg: ChatMessage = { id: assistantId, role: 'assistant', content: '', agentTask: promptText };
 
     setSessions(prev =>
       prev.map(s =>
@@ -1156,6 +1824,21 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           messages: updatedMessages.map(m => ({ role: m.role, content: m.content })),
+          model: selectedModel,
+          mode: selectedModel === 'hysa-3.5-ultra' ? 'ultra' : selectedModel === 'hysa-3.5-pro' ? 'pro' : 'flash',
+          yoloMode: yoloMode,
+          attachments: files.map(att => {
+            const isImg = att.type?.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp|svg)$/i.test(att.name || '');
+            const rawBase64 = att.base64 || (att.dataUrl && att.dataUrl.includes(',') ? att.dataUrl.split(',')[1] : att.dataUrl) || '';
+            return {
+              name: att.name,
+              type: att.type,
+              data: rawBase64,
+              dataUrl: att.dataUrl,
+              kind: isImg ? 'image' : 'text',
+              size: att.size,
+            };
+          }),
         }),
       });
 
@@ -1181,7 +1864,7 @@ export default function App() {
             const data = JSON.parse(part.slice(6));
             if (data.type === 'token') {
               accumulated += data.text;
-              accumulated = accumulated.replace(/<[^>]+>/g, '');
+              accumulated = scrubBracketArtifacts(accumulated);
               setSessions(prev =>
                 prev.map(s =>
                   s.id === targetSessionId
@@ -1195,21 +1878,138 @@ export default function App() {
                 )
               );
             }
-            if (data.type === 'done') {
-              let finalContent = data.fullText || accumulated;
-              finalContent = finalContent.replace(/<[^>]+>/g, '');
+            if (data.type === 'agent_step') {
+              const stepInfo: AgentStepInfo = {
+                step: data.step,
+                tool: data.tool,
+                args: data.args,
+              };
               setSessions(prev =>
                 prev.map(s =>
                   s.id === targetSessionId
                     ? {
                         ...s,
                         messages: s.messages.map(m =>
-                          m.id === assistantId ? { ...m, content: finalContent } : m
+                          m.id === assistantId
+                            ? {
+                                ...m,
+                                agentSteps: [...(m.agentSteps || []), stepInfo],
+                              }
+                            : m
                         ),
                       }
                     : s
                 )
               );
+            }
+            if (data.type === 'activity') {
+              const stepInfo: ActivityStepInfo = {
+                step: data.step,
+                index: data.index,
+                label: data.label,
+                status: data.status === 'done' ? 'done' : 'start',
+              };
+              setSessions(prev =>
+                prev.map(s =>
+                  s.id === targetSessionId
+                    ? {
+                        ...s,
+                        messages: s.messages.map(m =>
+                          m.id === assistantId
+                            ? {
+                                ...m,
+                                activitySteps: upsertActivityStep(m.activitySteps || [], stepInfo),
+                              }
+                            : m
+                        ),
+                      }
+                    : s
+                )
+              );
+            }
+            if (data.type === 'agent_action_pending') {
+              const pendingAction: PendingAgentAction = {
+                actionId: data.actionId,
+                tool: data.tool || 'replace_block',
+                path: data.path,
+                targetSnippet: data.targetSnippet,
+                replacementSnippet: data.replacementSnippet,
+                status: 'pending',
+              };
+              setSessions(prev =>
+                prev.map(s =>
+                  s.id === targetSessionId
+                    ? {
+                        ...s,
+                        messages: s.messages.map(m =>
+                          m.id === assistantId ? { ...m, pendingAction } : m
+                        ),
+                      }
+                    : s
+                )
+              );
+            }
+            if (data.type === 'agent_action_resolved') {
+              setSessions(prev =>
+                prev.map(s =>
+                  s.id === targetSessionId
+                    ? {
+                        ...s,
+                        messages: s.messages.map(m =>
+                          m.id === assistantId && m.pendingAction
+                            ? {
+                                ...m,
+                                pendingAction: {
+                                  ...m.pendingAction,
+                                  status: data.status,
+                                },
+                              }
+                            : m
+                        ),
+                      }
+                    : s
+                )
+              );
+            }
+            if (data.type === 'stage') {
+              setPipelineStage(typeof data.stage === 'string' ? data.stage : null);
+            }
+            if (data.type === 'search_start') {
+              setPipelineStage('searching');
+            }
+            if (data.type === 'done') {
+              setPipelineStage(null);
+              let finalContent = data.fullText || accumulated;
+              finalContent = scrubBracketArtifacts(finalContent, { allLines: true });
+              const isGhost = isGhostContent(finalContent);
+              setSessions(prev =>
+                prev.map(s =>
+                  s.id === targetSessionId
+                    ? {
+                        ...s,
+                        // If the finished response is STILL a pure bracket ghost
+                        // (e.g. fullText came back as "<>"), remove it from state
+                        // entirely so it never persists to localStorage.
+                        messages: isGhost
+                          ? s.messages.filter(m => m.id !== assistantId)
+                          : s.messages.map(m =>
+                              m.id === assistantId
+                                ? {
+                                    ...m,
+                                    content: finalContent,
+                                    activitySteps: (m.activitySteps || []).map(st =>
+                                      st.status === 'start' ? { ...st, status: 'done' as const } : st
+                                    ),
+                                  }
+                                : m
+                            ),
+                      }
+                    : s
+                )
+              );
+              if (!isGhost) {
+                void planAfterStream(assistantId, promptText);
+              }
             }
           } catch {}
         }
@@ -1229,6 +2029,7 @@ export default function App() {
       );
     } finally {
       setIsTyping(false);
+      setPipelineStage(null);
     }
   };
 
@@ -1236,6 +2037,20 @@ export default function App() {
     setActiveTab('chat');
     setChatInput(prompt);
   };
+
+  // Privacy policy view
+  if (view === 'privacy') {
+    return <PrivacyPolicy onBack={navigateToLanding} />;
+  }
+
+  // Nagham companion view
+  if (view === 'companion') {
+    return (
+      <div dir="rtl" className="h-[100dvh]">
+        <NaghamCompanion onBack={navigateToChat} />
+      </div>
+    );
+  }
 
   // If in landing view, render marketing presentation
   if (view === 'landing') {
@@ -1256,10 +2071,12 @@ export default function App() {
               listStyle: 'none',
             }}
           >
+            <li><button onClick={() => scrollToSection('pillars')}>Pillars</button></li>
             <li><button onClick={() => scrollToSection('workflow')}>How it works</button></li>
             <li><button onClick={() => scrollToSection('features')}>Features</button></li>
             <li><button onClick={() => scrollToSection('cli')}>CLI</button></li>
             <li><button onClick={() => scrollToSection('install')}>Install</button></li>
+            <li><button onClick={navigateToPrivacy}>Privacy</button></li>
             <li><a href="https://github.com/klbmou/hysa-code" target="_blank" rel="noopener noreferrer">GitHub</a></li>
           </ul>
           <button
@@ -1279,6 +2096,9 @@ export default function App() {
               </svg>
             )}
           </button>
+          <a className="ed-nav-cta" href={CLI_DOWNLOAD_URL} download="HYSA.exe" title="Download the standalone Windows executable">
+            ⬇ Download .exe
+          </a>
           <button className="ed-nav-cta" onClick={navigateToChat}>Launch Chat</button>
         </nav>
         <div className="snap-container">
@@ -1292,7 +2112,19 @@ export default function App() {
               <a className="ed-cta-ghost" href="https://github.com/klbmou/hysa-code" target="_blank" rel="noopener noreferrer">View on GitHub &rarr;</a>
             </div>
           </div>
-          <BouncingArrow />
+          <FadeInSection id="pillars" className="section ed-section snap-section">
+            <p className="ed-eyebrow">The Foundation</p>
+            <h2 className="ed-heading ed-heading-wide">Three pillars<br />behind every<br />answer.</h2>
+            <div className="ed-pillar-grid">
+              {PILLARS.map((p, i) => (
+                <div key={i} className="ed-pillar-item">
+                  <span className="ed-pillar-icon" aria-hidden="true">{p.icon}</span>
+                  <h3 className="ed-pillar-title">{p.title}</h3>
+                  <p className="ed-pillar-desc">{p.desc}</p>
+                </div>
+              ))}
+            </div>
+          </FadeInSection>
           <FadeInSection id="workflow" className="section ed-section snap-section">
             <p className="ed-eyebrow">Workflow</p>
             <h2 className="ed-heading ed-heading-wide">A workflow built for<br />real project work.</h2>
@@ -1305,7 +2137,6 @@ export default function App() {
               ))}
             </div>
           </FadeInSection>
-          <BouncingArrow />
           <FadeInSection id="features" className="section ed-section snap-section">
             <p className="ed-eyebrow">Features</p>
             <h2 className="ed-heading ed-heading-wide">Everything you need<br />for AI-assisted<br />development.</h2>
@@ -1318,7 +2149,6 @@ export default function App() {
               ))}
             </div>
           </FadeInSection>
-          <BouncingArrow />
           <FadeInSection id="cli" className="section ed-section snap-section">
             <p className="ed-eyebrow">CLI</p>
             <h2 className="ed-heading ed-heading-wide">Terminal-first<br />when you need it.</h2>
@@ -1331,15 +2161,25 @@ export default function App() {
               ))}
             </div>
           </FadeInSection>
-          <BouncingArrow />
           <FadeInSection id="install" className="section ed-section snap-section">
             <p className="ed-eyebrow">Install</p>
             <h2 className="ed-heading ed-heading-wide">Get started in<br />one command.</h2>
             <InstallBlock />
+            <div className="ed-cta-row" style={{ marginTop: '2rem' }}>
+              <a className="ed-cta" href={CLI_DOWNLOAD_URL} download="HYSA.exe" title="Download the standalone Windows executable">
+                ⬇ Download HYSA.exe
+              </a>
+              <span className="ed-cta-ghost">Windows standalone — runs the CLI and Web UI locally</span>
+            </div>
           </FadeInSection>
         </div>
         <footer className="ed-footer" style={{ borderTop: '1px solid #E0E0E0' }}>
           <p>HYSA Code -- open-source AI coding assistant &middot; MIT licensed</p>
+          <div className="ed-footer-links">
+            <a href={CLI_DOWNLOAD_URL} download="HYSA.exe">Download .exe</a>
+            <span className="ed-footer-sep" />
+            <button onClick={navigateToPrivacy}>Privacy Policy</button>
+          </div>
         </footer>
       </div>
     );
@@ -1357,33 +2197,43 @@ export default function App() {
           onTabChange={setActiveTab}
           sessions={sessions}
           currentSessionId={currentSessionId}
-          onSelectSession={setCurrentSessionId}
+          onSelectSession={handleSelectSession}
           onNewChat={handleNewChat}
           onDeleteSession={handleDeleteSession}
           onOpenSettings={() => setIsSettingsOpen(true)}
+          onOpenCompanion={navigateToCompanion}
+          workspace={workspace}
+          onPickWorkspace={handlePickWorkspace}
         />
 
         {/* Main Content Area */}
         {activeTab === 'images' ? (
           <ImagesStudioView
-            isSidebarCollapsed={isSidebarCollapsed}
-            onToggleSidebar={() => setIsSidebarCollapsed(false)}
             onUsePrompt={handleUseStudioPrompt}
             theme={theme}
             toggleTheme={toggleTheme}
           />
         ) : (
           <MainChatArea
-            isSidebarCollapsed={isSidebarCollapsed}
-            onToggleSidebar={() => setIsSidebarCollapsed(false)}
             messages={activeMessages}
             onSendMessage={handleSendMessage}
             isTyping={isTyping}
+            pipelineStage={pipelineStage}
             sessionTitle={activeSession?.title || 'HYSA Chat'}
             theme={theme}
             toggleTheme={toggleTheme}
             input={chatInput}
             setInput={setChatInput}
+            selectedModel={selectedModel}
+            onSelectModel={setSelectedModel}
+            onResolveAction={handleResolveAction}
+            resolvingActionIds={resolvingActionIds}
+            onExecuteAgentPlan={handleExecuteAgentPlan}
+            onRunMultiStep={handleRunMultiStep}
+            yoloMode={yoloMode}
+            onToggleYolo={setYoloMode}
+            workspace={workspace}
+            onPickWorkspace={handlePickWorkspace}
           />
         )}
 

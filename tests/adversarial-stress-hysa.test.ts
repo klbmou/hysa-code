@@ -552,6 +552,11 @@ describe('E. false-success detection (evidence-gated completion)', () => {
     const res = await executeApprovedToolPlan(plan, { cwd, approved: false, source: 'test' });
     assert.equal(res[0].ok, false);
     assert.ok(res[0].error?.includes('Approval required'));
+
+    // A global "approved: true" flag must NOT approve risky actions anymore.
+    const globalOnly = await executeApprovedToolPlan(plan, { cwd, approved: true, source: 'test' });
+    assert.equal(globalOnly[0].ok, false);
+    assert.ok(globalOnly[0].error?.includes('Approval required'));
     pass++;
   });
 
@@ -567,7 +572,7 @@ describe('E. false-success detection (evidence-gated completion)', () => {
       }],
       risks: [], requiresApproval: true, blocked: false, nextStep: 'n',
     };
-    const res = await executeApprovedToolPlan(plan, { cwd, approved: true, source: 'test' });
+    const res = await executeApprovedToolPlan(plan, { cwd, approved: false, source: 'test', approvedActionIds: ['y'] });
     assert.equal(res[0].ok, true);
     assert.ok(res[0].summary.includes('Command completed'), res[0].summary);
     pass++;

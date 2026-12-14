@@ -76,7 +76,7 @@ async function main() {
     console.log('tool_results_synthesis: SKIP');
     console.log('tool_results_no_raw: SKIP');
   } else {
-    var r = await handleExecuteTools({ planId: plan.planId, approvedActionIds: [readAct.id], rejectedActionIds: [] });
+    var r = await handleExecuteTools({ planId: plan.planId, planHash: plan.planHash, approvedActionIds: [readAct.id], rejectedActionIds: [] });
     var ctx = r.toolContextForAi;
     console.log('tool_results_in_ctx: ' + (ctx.indexOf('[Tool Results:') >= 0 ? 'OK' : 'FAIL'));
     console.log('tool_results_has_read_file: ' + (ctx.indexOf('read_file') >= 0 ? 'OK' : 'FAIL'));

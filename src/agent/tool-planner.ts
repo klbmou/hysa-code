@@ -207,6 +207,11 @@ function buildApprovalInfo(toolName: string, input: Record<string, unknown>): {
     return { riskLevel: 'safe', approvalPolicy: 'auto', status: 'ready' };
   }
 
+  // Delegation spawns sub-agents that can run their own tools — always approve first.
+  if (toolName === 'spawn_agent_swarm' || toolName === 'delegate_task') {
+    return { riskLevel: 'review', approvalPolicy: 'requires_approval', status: 'requires_approval' };
+  }
+
   // OS control tools always require approval
   if (toolName === 'move_mouse' || toolName === 'click_mouse' || toolName === 'type_keyboard' || toolName === 'press_key') {
     return { riskLevel: 'review', approvalPolicy: 'requires_approval', status: 'requires_approval' };
@@ -218,7 +223,10 @@ function buildApprovalInfo(toolName: string, input: Record<string, unknown>): {
 function isPathTraversal(path: string): boolean {
   if (!path) return false;
   const normalized = path.replace(/\\/g, '/');
-  if (normalized.startsWith('/') || /^[a-zA-Z]:\\/.test(normalized)) return true;
+  if (normalized.startsWith('/')) return true;
+  // Drive-letter absolute on Windows — test BEFORE normalization (which turns
+  // the backslash into a forward slash) so the drive pattern still matches.
+  if (/^[a-zA-Z]:[\\/]/.test(path)) return true;
   if (normalized.includes('..')) return true;
   return false;
 }
@@ -336,10 +344,10 @@ export function planToolActionsForTask(input: {
 
   // Parallel Delegation
   if (taskKind === 'parallel_delegation') {
-    const info = buildApprovalInfo('delegate_task', { tasks: [] });
+    const info = buildApprovalInfo('spawn_agent_swarm', { tasks: [] });
     actions.push({
       id: nextActionId(),
-      toolName: 'delegate_task',
+      toolName: 'spawn_agent_swarm',
       reason: 'User requested parallel task execution',
       input: {
         tasks: [{ id: 'task-1', role: 'researcher', instruction: text, state: 'pending' }]
@@ -674,17 +682,18 @@ export function planToolActionsForTask(input: {
 
 export function executeApprovedToolPlan(
   plan: AgentToolPlan,
-  context: { cwd?: string; approved: boolean; source: 'cli' | 'web' | 'test' },
+  context: { cwd?: string; approved: boolean; source: 'cli' | 'web' | 'test'; approvedActionIds?: string[] },
 ): Promise<Array<{ actionId: string; toolName: string; ok: boolean; summary: string; error?: string }>> {
   return executeApprovedToolPlanImpl(plan, context);
 }
 
 async function executeApprovedToolPlanImpl(
   plan: AgentToolPlan,
-  context: { cwd?: string; approved: boolean; source: 'cli' | 'web' | 'test' },
+  context: { cwd?: string; approved: boolean; source: 'cli' | 'web' | 'test'; approvedActionIds?: string[] },
 ): Promise<Array<{ actionId: string; toolName: string; ok: boolean; summary: string; error?: string }>> {
   const results: Array<{ actionId: string; toolName: string; ok: boolean; summary: string; error?: string }> = [];
   const cwd = context.cwd || process.cwd();
+  const approvedIds = new Set(context.approvedActionIds ?? []);
 
   for (const action of plan.actions) {
     if (action.status === 'blocked') {
@@ -698,7 +707,13 @@ async function executeApprovedToolPlanImpl(
       continue;
     }
 
-    if (action.status === 'requires_approval' && !context.approved) {
+    // Approval is per-action: an action that needs approval only runs when its
+    // own id is in approvedActionIds. There is deliberately no global boolean
+    // that approves every risky action at once.
+    const needsApproval = action.status === 'requires_approval' || action.approvalPolicy === 'requires_approval';
+    const approved = needsApproval ? approvedIds.has(action.id) : action.approvalPolicy !== 'blocked';
+
+    if (action.status === 'requires_approval' && !approved) {
       results.push({
         actionId: action.id,
         toolName: action.toolName,
@@ -713,8 +728,8 @@ async function executeApprovedToolPlanImpl(
       const { runTool } = await import('../tools/registry.js');
       const result = await runTool(action.toolName, action.input as Record<string, unknown>, {
         cwd,
-        approved: context.approved,
-        dryRun: !context.approved,
+        approved,
+        dryRun: !approved,
         source: context.source,
       });
       results.push({

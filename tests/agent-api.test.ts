@@ -151,10 +151,40 @@ describe('Agent Tool API', () => {
 
     it('error on invalid planId', async () => {
       const res = await fetchJson(`${baseUrl}/api/agent/execute-tools`, {
-        method: 'POST', body: JSON.stringify({ planId: 'nonexistent', approvedActionIds: [] }),
+        method: 'POST', body: JSON.stringify({ planId: 'nonexistent', planHash: 'deadbeef', approvedActionIds: [] }),
       });
       assert.equal(res.status, 400);
       assert.ok(res.json.error.includes('Plan not found'));
+    });
+
+    it('error when planHash is missing', async () => {
+      resetActionCounter();
+      const planRes = await fetchJson(`${baseUrl}/api/agent/plan-tools`, {
+        method: 'POST', body: JSON.stringify({ message: 'read the file src/index.ts' }),
+      });
+      const res = await fetchJson(`${baseUrl}/api/agent/execute-tools`, {
+        method: 'POST', body: JSON.stringify({ planId: planRes.json.planId, approvedActionIds: [] }),
+      });
+      assert.equal(res.status, 400);
+      assert.ok(res.json.error.includes('Missing planHash'));
+    });
+
+    it('error when planHash does not match the reviewed plan', async () => {
+      resetActionCounter();
+      const planRes = await fetchJson(`${baseUrl}/api/agent/plan-tools`, {
+        method: 'POST', body: JSON.stringify({ message: 'read the file src/index.ts' }),
+      });
+      const res = await fetchJson(`${baseUrl}/api/agent/execute-tools`, {
+        method: 'POST',
+        body: JSON.stringify({
+          planId: planRes.json.planId,
+          planHash: 'f'.repeat(64),
+          approvedActionIds: [],
+          rejectedActionIds: [],
+        }),
+      });
+      assert.equal(res.status, 400);
+      assert.ok(res.json.error.includes('Plan hash mismatch'));
     });
 
     it('execute only approved read_file action', async () => {
@@ -166,7 +196,7 @@ describe('Agent Tool API', () => {
       const readAction = planRes.json.actions.find((a: any) => a.toolName === 'read_file');
       assert.ok(readAction, `No read_file action in plan: ${JSON.stringify(planRes.json.actions)}`);
       const execRes = await fetchJson(`${baseUrl}/api/agent/execute-tools`, {
-        method: 'POST', body: JSON.stringify({ planId, approvedActionIds: [readAction.id], rejectedActionIds: [] }),
+        method: 'POST', body: JSON.stringify({ planId, planHash: planRes.json.planHash, approvedActionIds: [readAction.id], rejectedActionIds: [] }),
       });
       assert.equal(execRes.status, 200, `Status ${execRes.status}: ${JSON.stringify(execRes.json)}`);
       assert.ok(execRes.json, `json is null, status=${execRes.status}`);
@@ -187,7 +217,7 @@ describe('Agent Tool API', () => {
       const readAction = planRes.json.actions.find((a: any) => a.toolName === 'read_file');
       assert.ok(readAction, `No read_file action: ${JSON.stringify(planRes.json.actions)}`);
       const execRes = await fetchJson(`${baseUrl}/api/agent/execute-tools`, {
-        method: 'POST', body: JSON.stringify({ planId, approvedActionIds: [], rejectedActionIds: [readAction.id] }),
+        method: 'POST', body: JSON.stringify({ planId, planHash: planRes.json.planHash, approvedActionIds: [], rejectedActionIds: [readAction.id] }),
       });
       assert.equal(execRes.status, 200);
       assert.equal(execRes.json.results[0].status, 'skipped');
@@ -202,7 +232,7 @@ describe('Agent Tool API', () => {
       const planId = planRes.json.planId;
       assert.ok(planRes.json.actions.length > 0, `Expected actions: ${JSON.stringify(planRes.json.actions)}`);
       const execRes = await fetchJson(`${baseUrl}/api/agent/execute-tools`, {
-        method: 'POST', body: JSON.stringify({ planId, approvedActionIds: [], rejectedActionIds: [] }),
+        method: 'POST', body: JSON.stringify({ planId, planHash: planRes.json.planHash, approvedActionIds: [], rejectedActionIds: [] }),
       });
       assert.equal(execRes.status, 200);
       assert.equal(execRes.json.results[0].status, 'skipped');
@@ -218,12 +248,12 @@ describe('Agent Tool API', () => {
         const writeAction = writeActions[0];
         // Without approval — should be skipped
         const skipRes = await fetchJson(`${baseUrl}/api/agent/execute-tools`, {
-          method: 'POST', body: JSON.stringify({ planId: planRes.json.planId, approvedActionIds: [], rejectedActionIds: [writeAction.id] }),
+          method: 'POST', body: JSON.stringify({ planId: planRes.json.planId, planHash: planRes.json.planHash, approvedActionIds: [], rejectedActionIds: [writeAction.id] }),
         });
         assert.equal(skipRes.json.results[0].status, 'skipped');
         // With approval — execute
         const execRes = await fetchJson(`${baseUrl}/api/agent/execute-tools`, {
-          method: 'POST', body: JSON.stringify({ planId: planRes.json.planId, approvedActionIds: [writeAction.id], rejectedActionIds: [] }),
+          method: 'POST', body: JSON.stringify({ planId: planRes.json.planId, planHash: planRes.json.planHash, approvedActionIds: [writeAction.id], rejectedActionIds: [] }),
         });
       assert.equal(execRes.json.results[0].status, 'executed', `Unexpected result: ${JSON.stringify(execRes.json.results[0])}`);
       }
@@ -238,7 +268,7 @@ describe('Agent Tool API', () => {
       const blockedActions = planRes.json.actions.filter((a: any) => a.status === 'blocked');
       assert.ok(blockedActions.length > 0);
       const execRes = await fetchJson(`${baseUrl}/api/agent/execute-tools`, {
-        method: 'POST', body: JSON.stringify({ planId, approvedActionIds: blockedActions.map((a: any) => a.id), rejectedActionIds: [] }),
+        method: 'POST', body: JSON.stringify({ planId, planHash: planRes.json.planHash, approvedActionIds: blockedActions.map((a: any) => a.id), rejectedActionIds: [] }),
       });
       assert.equal(execRes.status, 200);
       for (const r of execRes.json.results) {
@@ -260,6 +290,7 @@ describe('Agent Tool API', () => {
       const execRes = await fetchJson(`${baseUrl}/api/agent/execute-tools`, {
         method: 'POST', body: JSON.stringify({
           planId,
+          planHash: planRes.json.planHash,
           approvedActionIds: [readAction.id],
           rejectedActionIds: [],
           maliciousToolName: 'write_file',
@@ -282,7 +313,7 @@ describe('Agent Tool API', () => {
       const readAction = planRes.json.actions.find((a: any) => a.toolName === 'read_file');
       assert.ok(readAction, `No read_file action: ${JSON.stringify(planRes.json.actions)}`);
       const execRes = await fetchJson(`${baseUrl}/api/agent/execute-tools`, {
-        method: 'POST', body: JSON.stringify({ planId, approvedActionIds: [readAction.id], rejectedActionIds: [] }),
+        method: 'POST', body: JSON.stringify({ planId, planHash: planRes.json.planHash, approvedActionIds: [readAction.id], rejectedActionIds: [] }),
       });
       const ctx: string = execRes.json.toolContextForAi;
 
@@ -304,7 +335,7 @@ describe('Agent Tool API', () => {
       });
       const planId = planRes.json.planId;
       const execRes = await fetchJson(`${baseUrl}/api/agent/execute-tools`, {
-        method: 'POST', body: JSON.stringify({ planId, approvedActionIds: [], rejectedActionIds: [] }),
+        method: 'POST', body: JSON.stringify({ planId, planHash: planRes.json.planHash, approvedActionIds: [], rejectedActionIds: [] }),
       });
       assert.equal(execRes.status, 200);
       const ctx: string = execRes.json.toolContextForAi;
@@ -324,7 +355,7 @@ describe('Agent Tool API', () => {
       const planId = planRes.json.planId;
       assert.ok(planRes.json.actions.length > 0, `Expected actions: ${JSON.stringify(planRes.json.actions)}`);
       const execRes = await fetchJson(`${baseUrl}/api/agent/execute-tools`, {
-        method: 'POST', body: JSON.stringify({ planId, approvedActionIds: [], rejectedActionIds: [] }),
+        method: 'POST', body: JSON.stringify({ planId, planHash: planRes.json.planHash, approvedActionIds: [], rejectedActionIds: [] }),
       });
       assert.equal(execRes.status, 200);
       const ctx: string = execRes.json.toolContextForAi;
@@ -359,7 +390,7 @@ describe('Agent Tool API', () => {
       const readAction = planRes.json.actions.find((a: any) => a.toolName === 'read_file');
       assert.ok(readAction, `No read_file action: ${JSON.stringify(planRes.json.actions)}`);
       const execRes = await fetchJson(`${baseUrl}/api/agent/execute-tools`, {
-        method: 'POST', body: JSON.stringify({ planId, approvedActionIds: [readAction.id], rejectedActionIds: [] }),
+        method: 'POST', body: JSON.stringify({ planId, planHash: planRes.json.planHash, approvedActionIds: [readAction.id], rejectedActionIds: [] }),
       });
       if (execRes.json.results[0].outputPreview) {
         assert.ok(execRes.json.results[0].outputPreview.length <= 500);
