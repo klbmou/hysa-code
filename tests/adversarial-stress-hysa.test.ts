@@ -412,8 +412,16 @@ describe('C. concurrent file writes (integrity + lock chain)', () => {
 // ── D. Process hang / timeout / tree-kill ──────────────────────────────────
 
 async function processAlive(pid: number): Promise<boolean> {
-  const r = await runProcessAsync(`tasklist /FI "PID eq ${pid}" /FO CSV`, { shell: 'cmd', timeoutMs: 5000 });
-  return r.stdout.includes(String(pid)) && !r.stdout.includes('No tasks');
+  if (process.platform === 'win32') {
+    const r = await runProcessAsync(`tasklist /FI "PID eq ${pid}" /FO CSV`, { shell: 'cmd', timeoutMs: 5000 });
+    return r.stdout.includes(String(pid)) && !r.stdout.includes('No tasks');
+  }
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 describe('D. process hang / timeout / tree-kill', () => {
@@ -430,7 +438,7 @@ describe('D. process hang / timeout / tree-kill', () => {
 
   it('kills a hung cmd child at the timeout', async () => {
     const started = Date.now();
-    const r = await runProcessAsync('ping -n 60 127.0.0.1', { shell: 'cmd', timeoutMs: 1200 });
+    const r = await runProcessAsync(process.platform === 'win32' ? 'ping -n 60 127.0.0.1' : 'sleep 60', { shell: 'cmd', timeoutMs: 1200 });
     const elapsed = Date.now() - started;
     assert.equal(r.timedOut, true);
     assert.notEqual(r.exitCode, null);
