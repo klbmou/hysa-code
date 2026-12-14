@@ -11,14 +11,15 @@ import {
   detectLeaks,
   DEFAULT_STOCK_OPENERS,
 } from '../src/personas/guard.js';
+import { createPublicApp } from '../src/web/public-server.js';
 import {
-  createPublicApp,
   createPublicCors,
   createPublicOriginGuard,
-  createNaghamKeyGuard,
   getPublicClientIP,
   ConcurrencyGate,
-} from '../src/web/public-server.js';
+} from '../src/web/public-surface.js';
+import { createNaghamKeyGuard, getNaghamApiKeys } from '../src/web/routes/nagham.routes.js';
+import { generateNaghamReply, buildNaghamMessages } from '../src/web/controllers/nagham.controller.js';
 import express from 'express';
 
 // ── Persona registry ──────────────────────────────────────────────
@@ -412,20 +413,117 @@ describe('public helpers', () => {
   });
 
   it('CORS helper does not reflect an arbitrary origin', () => {
+    const allowed = new Set(['http://localhost:5173']);
     const res: any = { headers: {} as Record<string, string>, setHeader(k: string, v: string) { this.headers[k] = v; }, status() { return this; }, json() { return this; }, end() { return this; } };
-    createPublicCors()({ headers: { origin: 'https://evil.example' }, method: 'GET' } as any, res, () => {});
+    createPublicCors(allowed)({ headers: { origin: 'https://evil.example' }, method: 'GET' } as any, res, () => {});
     assert.equal(res.headers['Access-Control-Allow-Origin'], undefined);
 
     const ok: any = { headers: {} as Record<string, string>, setHeader(k: string, v: string) { this.headers[k] = v; }, status() { return this; }, json() { return this; }, end() { return this; } };
-    createPublicCors()({ headers: { origin: 'http://localhost:5173' }, method: 'GET' } as any, ok, () => {});
+    createPublicCors(allowed)({ headers: { origin: 'http://localhost:5173' }, method: 'GET' } as any, ok, () => {});
     assert.equal(ok.headers['Access-Control-Allow-Origin'], 'http://localhost:5173');
   });
 
   it('origin guard blocks non-allowlisted origins', () => {
     const blocked: any = { statusCode: 0, body: null, status(c: number) { this.statusCode = c; return this; }, json(b: any) { this.body = b; return this; } };
     let nextCalled = false;
-    createPublicOriginGuard()({ headers: { origin: 'https://evil.example' } } as any, blocked, () => { nextCalled = true; });
+    createPublicOriginGuard(new Set(['http://localhost:5173']))({ headers: { origin: 'https://evil.example' } } as any, blocked, () => { nextCalled = true; });
     assert.equal(blocked.statusCode, 403);
     assert.equal(nextCalled, false);
+  });
+
+  it('getNaghamApiKeys parses comma separated keys', () => {
+    assert.deepEqual(getNaghamApiKeys(' a , b ,, c '), ['a', 'b', 'c']);
+    assert.deepEqual(getNaghamApiKeys(''), []);
+  });
+});
+
+// ── Controller isolation ───────────────────────────────────────
+
+describe('nagham controller', () => {
+  it('normalizes request bodies into messages', () => {
+    assert.deepEqual(buildNaghamMessages({ message: 'hi' }), [{ role: 'user', content: 'hi' }]);
+    assert.deepEqual(
+      buildNaghamMessages({ messages: [{ role: 'user', content: 'a' }, { role: 'system', content: 'x' }, { role: 'assistant', content: 'b' }] }),
+      [{ role: 'user', content: 'a' }, { role: 'assistant', content: 'b' }],
+    );
+    assert.equal(buildNaghamMessages({}), null);
+    assert.equal(buildNaghamMessages({ message: '   ' }), null);
+  });
+
+  it('provider failure returns a friendly message with no stack or provider names', async () => {
+    const prevProvider = process.env.HYSA_E2E_TEST_PROVIDER;
+    delete process.env.HYSA_E2E_TEST_PROVIDER;
+    const prevOllama = process.env.OLLAMA_BASE_URL;
+    process.env.OLLAMA_BASE_URL = 'http://127.0.0.1:1';
+    try {
+      const result = await generateNaghamReply({ message: 'hello' });
+      assert.ok([200, 503, 504].includes(result.status));
+      assert.ok(/[\u0600-\u06FF]/.test(result.reply), 'friendly Arabic message');
+      assert.ok(!/Error:|stack|9router|openrouter|ollama|ECONNREFUSED|at\s+/i.test(result.reply), 'no internals leaked');
+      assert.ok(typeof result.requestId === 'string' && result.requestId.length > 0);
+    } finally {
+      if (prevProvider === undefined) delete process.env.HYSA_E2E_TEST_PROVIDER;
+      else process.env.HYSA_E2E_TEST_PROVIDER = prevProvider;
+      if (prevOllama === undefined) delete process.env.OLLAMA_BASE_URL;
+      else process.env.OLLAMA_BASE_URL = prevOllama;
+    }
+  });
+
+  it('empty payload is a friendly 400 without calling a provider', async () => {
+    const result = await generateNaghamReply({});
+    assert.equal(result.status, 400);
+    assert.equal(result.errorCode, 'NAGHAM_BAD_REQUEST');
+  });
+
+  it('releases the concurrency slot even on failure', async () => {
+    let released = 0;
+    await generateNaghamReply({}, undefined, () => { released++; });
+    assert.equal(released, 1);
+  });
+});
+
+// ── Coding server mount ───────────────────────────────────────
+
+describe('coding server nagham mount', () => {
+  let server: http.Server;
+  let baseUrl: string;
+  const prevKeys = process.env.HYSA_NAGHAM_API_KEYS;
+  const KEY = 'nagham-coding-key';
+
+  before(async () => {
+    process.env.HYSA_NAGHAM_API_KEYS = KEY;
+    const { startWebServer, getServerRef } = await import('../src/web/server.js');
+    await startWebServer(0, '127.0.0.1');
+    server = getServerRef()!;
+    const addr = server.address() as { port: number };
+    baseUrl = `http://127.0.0.1:${addr.port}`;
+  });
+
+  after(async () => {
+    if (prevKeys === undefined) delete process.env.HYSA_NAGHAM_API_KEYS;
+    else process.env.HYSA_NAGHAM_API_KEYS = prevKeys;
+    await new Promise<void>((r) => server.close(() => r()));
+  });
+
+  it('coding server exposes /api/nagham/chat with the key guard', async () => {
+    const noKey = await fetchJson(`${baseUrl}/api/nagham/chat`, { method: 'POST', body: JSON.stringify({ message: 'hi' }) });
+    assert.equal(noKey.status, 401);
+
+    const keyed = await fetchJson(`${baseUrl}/api/nagham/chat`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+      headers: { 'Content-Type': 'application/json', 'x-api-key': KEY },
+    });
+    assert.equal(keyed.status, 400);
+    assert.equal(keyed.json.error, 'NAGHAM_BAD_REQUEST');
+  });
+
+  it('the coding chat route is unchanged and still present', async () => {
+    const res = await fetchJson(`${baseUrl}/api/chat`, {
+      method: 'POST',
+      body: JSON.stringify({ messages: [] }),
+      headers: { 'Content-Type': 'application/json' },
+    });
+    assert.notEqual(res.status, 404, 'coding /api/chat must still be mounted');
   });
 });

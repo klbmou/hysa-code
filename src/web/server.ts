@@ -26,6 +26,7 @@ import { RateLimiter } from './rate-limiter.js';
 import { securityHeaders, getClientIP, createOriginGuard, createPublicAccessGuard, createEndpointBlocker, rateLimitResponse, createCorsMiddleware, createHostGuard, createLocalOnlyGuard, isLocalRequest, assertStartupSecurityConfig } from './security.js';
 import { startServerWithWatchdog } from '../core/server-watchdog.js';
 import { runCommandTool } from '../tools/run-command.js';
+import { createNaghamRouter } from './routes/nagham.routes.js';
 import type { Server } from 'node:http';
 
 // Keep server reference alive so GC doesn't close it
@@ -116,6 +117,9 @@ export async function startWebServer(port = 8787, host?: string): Promise<void> 
 
   // General rate limiter for all /api/* routes (baseline)
   app.use('/api', rateLimitRoute(generalLimiter, '/api/*'));
+
+  // Nagham persona surface: isolated router, never the coding chat pipeline.
+  app.use('/api/nagham', createNaghamRouter());
 
   app.get('/api/status', (_req, res) => {
     res.json(getStatus());
