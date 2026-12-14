@@ -79,6 +79,11 @@ export function resolveInsideRoot(root: string, userPath: string): string {
   if (raw.startsWith('\\\\') || raw.startsWith('//')) {
     throw new SafePathError('WINDOWS_DEVICE_PATH', 'UNC and device paths are not allowed');
   }
+  // A Windows drive path is absolute on Windows but not on POSIX, so check it
+  // explicitly to report the same error everywhere.
+  if (/^[A-Za-z]:[\\/]/.test(raw)) {
+    throw new SafePathError('ABSOLUTE_PATH', 'Absolute paths are not allowed');
+  }
   if (isAbsolute(raw)) {
     throw new SafePathError('ABSOLUTE_PATH', 'Absolute paths are not allowed');
   }

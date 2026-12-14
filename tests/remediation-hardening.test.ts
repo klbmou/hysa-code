@@ -63,8 +63,9 @@ describe('runProcessAsync (timeout + bounded buffers)', () => {
 
   it('kills a hung process when the timeout fires', async () => {
     const started = Date.now();
-    // ping -n 6 runs ~5s on Windows; 1500ms budget forces the kill path.
-    const r = await runProcessAsync('ping -n 6 127.0.0.1', { shell: 'cmd', timeoutMs: 1500 });
+    // ~5s command, 1500ms budget forces the kill path (Windows: ping -n 6).
+    const hung = process.platform === 'win32' ? 'ping -n 6 127.0.0.1' : 'sleep 5';
+    const r = await runProcessAsync(hung, { shell: 'cmd', timeoutMs: 1500 });
     const elapsed = Date.now() - started;
     assert.equal(r.timedOut, true, 'expected timedOut=true');
     assert.notEqual(r.exitCode, null, 'killed process still reports an exit code');
@@ -72,7 +73,8 @@ describe('runProcessAsync (timeout + bounded buffers)', () => {
   });
 
   it('captures stderr on failure without hanging', async () => {
-    const r = await runProcessAsync('echo boom 1>&2 & exit 7', { shell: 'cmd', timeoutMs: 10000 });
+    const failing = process.platform === 'win32' ? 'echo boom 1>&2 & exit 7' : 'echo boom 1>&2; exit 7';
+    const r = await runProcessAsync(failing, { shell: 'cmd', timeoutMs: 10000 });
     assert.notEqual(r.exitCode, 0);
     assert.ok(r.stderr.includes('boom'));
   });
