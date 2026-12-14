@@ -38,4 +38,5 @@ web/public/*.exe
 # Build artifacts
 bin/
 dist/
+dist-electron/
 release-builds/
