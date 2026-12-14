@@ -1,5 +1,6 @@
 import { readFileSync, existsSync } from 'node:fs';
 import { relative, resolve, normalize } from 'node:path';
+import { resolveInsideRoot } from './safe-path.js';
 
 export function isPathTraversal(filePath: string, projectRoot: string): boolean {
   const resolved = resolve(normalize(filePath));
@@ -12,21 +13,9 @@ export function normalizePath(filePath: string): string {
   return filePath.replace(/\\/g, '/');
 }
 
-const IGNORED_PATTERNS = [
-  '.env',
-  'node_modules',
-  '.git',
-  'dist',
-  'build',
-  '.next',
-  '.cache',
-  '__pycache__',
-  '*.pyc',
-  '*.log',
-  'package-lock.json',
-  'yarn.lock',
-  'pnpm-lock.yaml',
-];
+const IGNORED_DIR_SEGMENTS = new Set(['node_modules', '.git', 'dist', 'build', '.next', '.cache', '__pycache__']);
+const IGNORED_FILE_NAMES = new Set(['package-lock.json', 'yarn.lock', 'pnpm-lock.yaml']);
+const IGNORED_FILE_EXTENSIONS = ['.pyc', '.log'];
 
 const GENERATED_DIRS = new Set(['dist', 'build', 'out', '.next', 'coverage', '__pycache__']);
 
@@ -116,6 +105,15 @@ export function readFile(filePath: string): string | null {
   }
 }
 
+/** Read a user-supplied relative path, resolved safely inside `rootDir`. */
+export function readFileSafe(rootDir: string, userPath: string): string | null {
+  try {
+    return readFile(resolveInsideRoot(rootDir, userPath));
+  } catch {
+    return null;
+  }
+}
+
 function addUnique(paths: string[], candidate: string): void {
   if (!paths.includes(candidate)) paths.push(candidate);
 }
@@ -157,13 +155,19 @@ export function resolveFileReadPath(filePath: string): string[] {
 
 export function shouldIgnore(filePath: string, rootDir: string): boolean {
   const rel = relative(rootDir, filePath).replace(/\\/g, '/');
-  const parts = rel.split('/');
-  const fileName = parts[parts.length - 1];
+  if (!rel || rel.startsWith('..')) return false;
 
-  return IGNORED_PATTERNS.some(pattern => {
-    if (pattern.startsWith('*.')) {
-      return fileName.endsWith(pattern.slice(1));
-    }
-    return rel.includes(pattern) || parts.some(part => part === pattern);
-  });
+  const parts = rel.split('/').filter(Boolean);
+  const fileName = parts[parts.length - 1] || '';
+  const dirs = parts.slice(0, -1);
+
+  // Directory names only count as directory segments — `src/rebuild.ts` and
+  // `docs/build-notes.md` must stay accessible.
+  if (dirs.some(dir => IGNORED_DIR_SEGMENTS.has(dir))) return true;
+
+  if (IGNORED_FILE_NAMES.has(fileName)) return true;
+  if (fileName === '.env' || fileName.startsWith('.env.')) return true;
+  if (IGNORED_FILE_EXTENSIONS.some(ext => fileName.endsWith(ext))) return true;
+
+  return false;
 }

@@ -1,6 +1,7 @@
 import { readFileSync, statSync, existsSync } from 'node:fs';
 import { resolve, normalize, relative } from 'node:path';
 import type { ToolDefinition, ToolRunContext } from './types.js';
+import { resolveInsideRoot, isSafePathError } from '../files/safe-path.js';
 
 const MAX_FILE_SIZE = 1 * 1024 * 1024; // 1MB
 const TEXT_EXTENSIONS = new Set([
@@ -32,13 +33,6 @@ function isTextFile(filePath: string): boolean {
   return true;
 }
 
-function isWithinCwd(targetPath: string, cwd: string): boolean {
-  const resolved = resolve(normalize(targetPath));
-  const resolvedCwd = resolve(normalize(cwd));
-  const rel = relative(resolvedCwd, resolved);
-  return !rel.startsWith('..') && rel !== resolved;
-}
-
 interface ReadFileInput {
   path: string;
   maxBytes?: number;
@@ -66,10 +60,12 @@ export const readFileTool: ToolDefinition<ReadFileInput, ReadFileOutput> = {
   },
   async run(input: ReadFileInput, context: ToolRunContext) {
     const cwd = resolve(normalize(context.cwd));
-    const filePath = resolve(cwd, input.path);
-
-    if (!isWithinCwd(filePath, cwd)) {
-      return { ok: false, error: `Path "${input.path}" is outside the working directory`, summary: 'Path traversal blocked' };
+    let filePath: string;
+    try {
+      filePath = resolveInsideRoot(cwd, input.path);
+    } catch (err) {
+      const message = isSafePathError(err) ? err.message : 'Invalid path';
+      return { ok: false, error: `Path "${input.path}" rejected: ${message}`, summary: 'Path traversal blocked' };
     }
 
     if (!existsSync(filePath)) {
