@@ -17,6 +17,15 @@ Thumbs.db
 .env.*
 .envrc
 
+# Cloudflare Tunnel / tunnel credentials and tokens
+cloudflared/
+.cloudflared/
+cert.pem
+*.pem
+*.cloudflared
+*tunnel*.json
+credentials.json
+
 HYSA_MEMORY.json
 
 # Logs
