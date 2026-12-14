@@ -19,7 +19,7 @@ try {
 import { handleChat, handleChatStream, continueChat, handleImageGen, handleImageProxy, handleErrorFix, generateCommitMessage } from './controllers/chat.controller.js';
 import { handleTranscribe } from './controllers/transcribe.controller.js';
 import { getStatus, getConfig, getSystemResources, generateContextMap, updateConfig, getYoloStatus, setYoloStatus, getFallbackStatus } from './controllers/system.controller.js';
-import { getProjectTree, getFileContent, saveFile, getFilePreview, runCommand } from './controllers/files.controller.js';
+import { getProjectTree, getFileContent, saveFile, getFilePreview } from './controllers/files.controller.js';
 import { loadPreferences, savePreferences } from './preferences.js';
 import { searchWeb, formatSearchResults, getSearchDiagnostics } from '../tools/web-search.js';
 import { RateLimiter } from './rate-limiter.js';
@@ -84,6 +84,8 @@ export async function startWebServer(port = 8787, host?: string): Promise<void> 
     '/api/debug',
     '/api/download/exe',
     '/api/chat/fix-error',
+    '/api/workspace',
+    '/api/git',
   ];
   app.use(LOCAL_ONLY_PATHS, createLocalOnlyGuard());
   app.use(['/api/run', '/api/yolo'], createLocalOnlyGuard({ requireKey: true }));
@@ -623,6 +625,45 @@ export async function startWebServer(port = 8787, host?: string): Promise<void> 
     } else {
       next();
     }
+  });
+
+  // Centralised error handler: always JSON, never an HTML stack trace.
+  app.use((err: any, req: any, res: any, next: any) => {
+    if (res.headersSent) return next(err);
+
+    if (err?.type === 'entity.too.large' || err?.status === 413) {
+      res.status(413).json({
+        ok: false,
+        error: 'PAYLOAD_TOO_LARGE',
+        message: 'Request body exceeds the allowed size for this endpoint.',
+      });
+      return;
+    }
+    if (err?.type === 'entity.parse.failed') {
+      res.status(400).json({
+        ok: false,
+        error: 'INVALID_JSON',
+        message: 'Request body is not valid JSON.',
+      });
+      return;
+    }
+
+    const status = Number(err?.status || err?.statusCode) || 500;
+    if (status >= 500) {
+      console.error(`[web] ${req?.method} ${req?.originalUrl} failed:`, err?.message || err);
+      res.status(500).json({
+        ok: false,
+        error: 'INTERNAL_ERROR',
+        message: 'Internal server error.',
+      });
+      return;
+    }
+
+    res.status(status).json({
+      ok: false,
+      error: 'REQUEST_ERROR',
+      message: typeof err?.message === 'string' ? err.message : 'Request failed.',
+    });
   });
 
   return new Promise<void>((resolveStart, reject) => {
