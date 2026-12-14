@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>App</title>
+  <link rel="stylesheet" href="css/style.css">
+  <meta name="description" content="">
+  <meta property="og:title" content="App">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="">
+  <meta property="og:image" content="">
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="apple-touch-icon" href="icon.png">
+  <meta name="theme-color" content="#0d1117">
+  <script>
+    /* Runtime error boundary — paint errors on screen instead of a blank/black page */
+    window.addEventListener('error', function (ev) {
+      var stack = ev.error && ev.error.stack ? ev.error.stack : (ev.message || 'Unknown runtime error');
+      var overlay = document.getElementById('hysa-error-overlay');
+      if (!overlay) {
+        overlay = document.createElement('div');
+        overlay.id = 'hysa-error-overlay';
+        overlay.style.cssText = 'position:fixed;inset:0;z-index:99999;background:#0d1117;color:#ff6b6b;font:12px/1.5 ui-monospace,Consolas,monospace;padding:24px;overflow:auto;white-space:pre-wrap';
+        document.body.appendChild(overlay);
+      }
+      overlay.textContent = '[Runtime Error]\n' + String(stack);
+    });
+    window.addEventListener('unhandledrejection', function (ev) {
+      var stack = ev.reason && ev.reason.stack ? ev.reason.stack : (ev.reason && ev.reason.message) || String(ev.reason || ev);
+      var overlay = document.getElementById('hysa-error-overlay');
+      if (!overlay) {
+        overlay = document.createElement('div');
+        overlay.id = 'hysa-error-overlay';
+        overlay.style.cssText = 'position:fixed;inset:0;z-index:99999;background:#0d1117;color:#fbbf24;font:12px/1.5 ui-monospace,Consolas,monospace;padding:24px;overflow:auto;white-space:pre-wrap';
+        document.body.appendChild(overlay);
+      }
+      overlay.textContent = '[Unhandled Rejection]\n' + String(stack);
+      ev.preventDefault();
+    });
+  </script>
+</head>
+
+<body>
+  <!-- Add your site or application content here -->
+  <p>Hello world!</p>
+  <script src="js/app.js"></script>
+</body>
+
+</html>

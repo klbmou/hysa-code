@@ -94,7 +94,7 @@ try {
       Write-Result "no raw JSON leak" "FAIL"
     }
 
-    if ($result.error) {
+    if ($result.PSObject.Properties['error'] -and $result.PSObject.Properties['error'].Value) {
       Write-Result "no crash/error" "FAIL"
     } else {
       Write-Result "no crash/error" "OK"
@@ -133,7 +133,7 @@ try {
       Write-Result "sessionId for Arabic request" "FAIL"
     }
 
-    if ($result.error) {
+    if ($result.PSObject.Properties['error'] -and $result.PSObject.Properties['error'].Value) {
       Write-Result "Arabic request no crash" "FAIL"
     } else {
       Write-Result "Arabic request no crash" "OK"
