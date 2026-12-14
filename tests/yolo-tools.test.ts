@@ -8,7 +8,23 @@ describe('YOLO tool execution', () => {
     assert.equal(classifyCommand('git status'), 'safe');
     assert.equal(classifyCommand('ls'), 'safe');
     assert.equal(classifyCommand('cat src/index.ts'), 'safe');
-    assert.equal(classifyCommand('node scripts/build.js'), 'safe');
+  });
+
+  it('execution-capable commands require approval (caution, not safe)', () => {
+    assert.equal(classifyCommand('node scripts/build.js'), 'caution');
+    assert.equal(classifyCommand('npx tsx scripts/foo.ts'), 'caution');
+    assert.equal(classifyCommand('python3 scripts/build.py'), 'caution');
+    assert.equal(classifyCommand('curl https://example.com'), 'caution');
+    assert.equal(classifyCommand('wget https://example.com/x'), 'caution');
+    assert.equal(classifyCommand('npm install lodash'), 'caution');
+    assert.equal(classifyCommand('pip install requests'), 'caution');
+    assert.equal(classifyCommand('git push origin main'), 'caution');
+  });
+
+  it('redirections never stay auto-safe', () => {
+    assert.equal(classifyCommand('echo hi > out.txt'), 'caution');
+    assert.equal(classifyCommand('echo hi >> out.txt'), 'caution');
+    assert.equal(classifyCommand('echo "a > b"'), 'safe');
   });
 
   it('dangerous commands are classified as dangerous', () => {
