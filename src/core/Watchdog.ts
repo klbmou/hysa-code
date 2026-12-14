@@ -219,6 +219,9 @@ export class Watchdog {
     probeTimer = setInterval(() => { probeAllProviders(this.config); }, 30000);
     recoveryTimer = setInterval(() => { probeAllProviders(this.config); }, 15000);
     ninerouterKeepaliveTimer = setInterval(() => { probeNinerouterOnly(this.config); }, NINEROUTER_KEEPALIVE_MS);
+    probeTimer.unref?.();
+    recoveryTimer.unref?.();
+    ninerouterKeepaliveTimer.unref?.();
     probeAllProviders(this.config);
     probeNinerouterOnly(this.config);
     console.log('[Watchdog] Started — monitoring provider health');
