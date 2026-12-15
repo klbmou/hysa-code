@@ -1,5 +1,48 @@
 # Changelog
 
+## v2.0.2 (Pre-tunnel audit)
+
+Follow-up audit of v2.0.1 before the tunnel is opened. No breaking API changes.
+
+### Security
+- Public (tunnel-facing) server now enforces a Host allowlist (loopback names
+  plus `HYSA_ALLOWED_HOSTS` / the `HYSA_PUBLIC_URL` hostname) and rejects an
+  unknown Host with 403.
+- Public server refuses to start in tunnel mode (`NODE_ENV=production` or
+  `HYSA_PUBLIC_URL`) without `HYSA_NAGHAM_API_KEYS`.
+- File tools reject Windows-normalized path segments (`.env.`, `package.json.`,
+  `x.txt.`), which could otherwise reopen ignored or protected files on Windows.
+- `isWithinCwd` rejects Windows drive/UNC paths and backslash parent segments
+  on every platform, and file tools validate the raw path before resolution.
+
+### Changed
+- Coding server listen host is resolved by `resolveListenHost()`: loopback by
+  default in production, `HYSA_HOST` can widen it.
+- PM2 runs two apps (`hysa-coding` on 127.0.0.1:8787, `hysa-public` on 8788)
+  with new `coding-start.ts` / `public-start.ts` entry points.
+- `web/dist/index.html` refreshed; a CI job now fails when the committed build
+  artifact is stale.
+- Root scratch files removed (`dummy-smoke.js`, `dummy.txt`, empty
+  `refactor3.mjs`, `test-docx.*`, `run-tests.cmd`, `web/run-tsc.cmd` - the last
+  two contained a hardcoded personal path).
+
+### Added
+- `docs/ENV.md` (all environment variables), `docs/DEPLOY.md` (deploy paths and
+  which one serves `web/dist`), `scripts/gen-key.mjs`, and
+  `scripts/verify-safe-path.ps1`.
+- `smoke:security` accepts a remote base URL:
+  `npm run smoke:security -- https://your-host` for external verification.
+
+### Tests
+- Import-graph isolation test for the public surface (must never reach coding
+  tools, files, planner, agent, workspace or config writes).
+- Table-driven traversal corpus (raw/encoded/double-encoded/device names/
+  junction escape) for safe-path and the file controllers.
+- Host guard, bind resolution and startup fail-closed tests.
+- Removed load-dependent bounds from process tests (health latency is now
+  asserted relative to the command duration; the orphan PID regex accepts any
+  PID length).
+
 ## v2.0.1 (Hardening)
 
 Security and reliability hardening. Several changes close previously open
