@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, rmSync, existsSync 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { resolveInsideRoot, isSafePathError, SafePathError } from '../src/files/safe-path.js';
-import { readFileSafe, shouldIgnore } from '../src/files/reader.js';
+import { readFileSafe, shouldIgnore, shouldIgnoreRealPath } from '../src/files/reader.js';
 import { isWithinCwd } from '../src/ai/tools.js';
 import { previewEditSafe, writeFileWithBackupSafe } from '../src/files/writer.js';
 
@@ -222,5 +222,49 @@ describe('isWithinCwd (cross-platform)', () => {
     const cwd = process.cwd();
     assert.equal(isWithinCwd('src/index.ts', cwd), true);
     assert.equal(isWithinCwd(join(cwd, 'src', 'index.ts'), cwd), true);
+  });
+});
+describe('case-insensitive ignore rules and 8.3 short names', () => {
+  it('ignores protected names case-insensitively', () => {
+    const fakeRoot = join(tmpdir(), 'hysa-case-root');
+    assert.equal(shouldIgnore(join(fakeRoot, '.ENV'), fakeRoot), true);
+    assert.equal(shouldIgnore(join(fakeRoot, '.Env.local'), fakeRoot), true);
+    assert.equal(shouldIgnore(join(fakeRoot, '.GIT', 'config'), fakeRoot), true);
+    assert.equal(shouldIgnore(join(fakeRoot, 'NODE_MODULES', 'x.js'), fakeRoot), true);
+    assert.equal(shouldIgnore(join(fakeRoot, 'DIST', 'x.js'), fakeRoot), true);
+    assert.equal(shouldIgnore(join(fakeRoot, 'Build', 'x.js'), fakeRoot), true);
+    // Still not ignored.
+    assert.equal(shouldIgnore(join(fakeRoot, '.envrc'), fakeRoot), false);
+    assert.equal(shouldIgnore(join(fakeRoot, 'src', 'constructor.ts'), fakeRoot), false);
+  });
+
+  it('shouldIgnoreRealPath resolves a junction to its real target', (t) => {
+    const base = mkdtempSync(join(tmpdir(), 'hysa-real-'));
+    try {
+      const root = join(base, 'root');
+      mkdirSync(join(root, 'node_modules'), { recursive: true });
+      writeFileSync(join(root, 'node_modules', 'secret.js'), 'x');
+      const link = join(root, 'innocent');
+      try {
+        symlinkSync(join(root, 'node_modules'), link, 'junction');
+      } catch {
+        t.skip('cannot create junction on this host');
+        return;
+      }
+      // Lexical path is not ignored...
+      assert.equal(shouldIgnore(join(link, 'secret.js'), root), false);
+      // ...but the real path is.
+      assert.equal(shouldIgnoreRealPath(join(link, 'secret.js'), root), true);
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects 8.3 short-name segments', () => {
+    for (const p of ['ENV~1', 'PROGRA~2/file.txt', 'src/FOO~1.ts']) {
+      assert.equal(codeOf(() => resolveInsideRoot(root, p)), 'WINDOWS_SHORT_NAME', p);
+    }
+    // A tilde that is not a short name stays allowed.
+    assert.equal(codeOf(() => resolveInsideRoot(root, 'docs~/notes.txt')), 'NO_ERROR');
   });
 });

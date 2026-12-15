@@ -1,4 +1,4 @@
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, existsSync, realpathSync } from 'node:fs';
 import { relative, resolve, normalize } from 'node:path';
 import { resolveInsideRoot } from './safe-path.js';
 
@@ -160,14 +160,38 @@ export function shouldIgnore(filePath: string, rootDir: string): boolean {
   const parts = rel.split('/').filter(Boolean);
   const fileName = parts[parts.length - 1] || '';
   const dirs = parts.slice(0, -1);
+  // Case-insensitive on every platform (Windows is case-insensitive by nature;
+  // on POSIX a NODE_MODULES/.ENV entry is a mistake and ignoring it is safe).
+  const lowerName = fileName.toLowerCase();
 
   // Directory names only count as directory segments — `src/rebuild.ts` and
   // `docs/build-notes.md` must stay accessible.
-  if (dirs.some(dir => IGNORED_DIR_SEGMENTS.has(dir))) return true;
+  if (dirs.some(dir => IGNORED_DIR_SEGMENTS.has(dir.toLowerCase()))) return true;
 
-  if (IGNORED_FILE_NAMES.has(fileName)) return true;
-  if (fileName === '.env' || fileName.startsWith('.env.')) return true;
-  if (IGNORED_FILE_EXTENSIONS.some(ext => fileName.endsWith(ext))) return true;
+  if (IGNORED_FILE_NAMES.has(lowerName)) return true;
+  if (lowerName === '.env' || lowerName.startsWith('.env.')) return true;
+  if (IGNORED_FILE_EXTENSIONS.some(ext => lowerName.endsWith(ext.toLowerCase()))) return true;
 
   return false;
+}
+
+/**
+ * Run shouldIgnore on the REAL path (symlinks/junctions resolved), so a link
+ * named innocently cannot point at node_modules/.git/.env and bypass the rules.
+ * The root is resolved the same way so relative() stays meaningful.
+ */
+export function shouldIgnoreRealPath(filePath: string, rootDir: string): boolean {
+  let realFile = filePath;
+  let realRoot = rootDir;
+  try {
+    realFile = realpathSync.native(filePath);
+  } catch {
+    realFile = resolve(filePath);
+  }
+  try {
+    realRoot = realpathSync.native(rootDir);
+  } catch {
+    realRoot = resolve(rootDir);
+  }
+  return shouldIgnore(realFile, realRoot);
 }
