@@ -16,7 +16,8 @@ try {
   _dirname = typeof __dirname !== 'undefined' ? __dirname : process.cwd();
 }
 
-import { handleChat, handleChatStream, continueChat, handleImageGen, handleImageProxy, handleErrorFix, generateCommitMessage } from './controllers/chat.controller.js';
+import { handleChat, handleChatStream, continueChat, handleErrorFix, generateCommitMessage } from './controllers/chat.controller.js';
+import { generateImage, getImageStatus } from '../ai/image-gen.js';
 import { handleTranscribe } from './controllers/transcribe.controller.js';
 import { getStatus, getConfig, getSystemResources, generateContextMap, updateConfig, getYoloStatus, setYoloStatus, getFallbackStatus } from './controllers/system.controller.js';
 import { getProjectTree, getFileContent, saveFile, getFilePreview } from './controllers/files.controller.js';
@@ -46,7 +47,6 @@ const generalLimiter = new RateLimiter({ windowMs: 60_000, maxRequests: 60 });
 const chatLimiter = new RateLimiter({ windowMs: 600_000, maxRequests: 10 });
 const imageLimiter = new RateLimiter({ windowMs: 600_000, maxRequests: 10 });
 const transcribeLimiter = new RateLimiter({ windowMs: 600_000, maxRequests: 30 });
-const proxyLimiter = new RateLimiter({ windowMs: 600_000, maxRequests: 30 });
 
 function rateLimitRoute(limiter: RateLimiter, label: string) {
   return (req: express.Request, res: express.Response, next: express.NextFunction) => {
@@ -523,55 +523,40 @@ export async function startWebServer(port = 8787, host?: string): Promise<void> 
     res.json(setYoloStatus(enabled));
   });
 
+  // Image generation goes through 9Router only. One image at a time: the
+  // upstream call can take tens of seconds and a local machine must not be
+  // exhausted by parallel generations.
+  let imageInFlight = false;
+  app.get('/api/image/status', async (_req, res) => {
+    try {
+      const status = await getImageStatus();
+      res.json({ available: status.available, reason: status.reason, model: status.model });
+    } catch {
+      res.json({ available: false, reason: 'حالة الصور غير متاحة الآن.' });
+    }
+  });
+
   app.post('/api/image/generate', rateLimitRoute(imageLimiter, '/api/image/generate'), async (req, res) => {
+    if (imageInFlight) {
+      return res.status(429).json({ ok: false, error: 'IMAGE_BUSY', message: 'صورة واحدة في كل مرة. انتظر قليلًا.' });
+    }
+    const { prompt } = req.body as { prompt: string };
+    if (!prompt) return res.status(400).json({ ok: false, error: 'الطلب فارغ. اكتب وصف الصورة.' });
+    imageInFlight = true;
     try {
-      const { prompt } = req.body as { prompt: string };
-      if (!prompt) return res.status(400).json({ error: 'Missing prompt' });
-      const result = await handleImageGen(prompt);
-      res.json(result);
-    } catch (err: unknown) {
-      res.status(500).json({ error: (err as Error).message });
+      const result = await generateImage(prompt);
+      const status = result.imageUrl ? 200 : result.code === 'IMAGE_RATE_LIMITED' ? 429 : 503;
+      res.status(status).json(result);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر إنشاء الصورة الآن. جرّب مرة أخرى.' });
+    } finally {
+      imageInFlight = false;
     }
   });
 
-  app.get('/api/image/proxy', rateLimitRoute(proxyLimiter, '/api/image/proxy'), async (req, res) => {
-    try {
-      const prompt = (req.query.prompt as string || '').trim();
-      if (!prompt) return res.status(400).json({ ok: false, error: 'Missing prompt' });
-      const result = await handleImageProxy(prompt);
-      if (result.ok && result.buffer) {
-        res.setHeader('Content-Type', result.contentType || 'image/jpeg');
-        res.setHeader('Content-Length', result.buffer.length);
-        res.setHeader('Cache-Control', 'public, max-age=3600');
-        res.end(result.buffer);
-      } else {
-        res.status(502).json({ ok: false, error: result.error || 'Image proxy failed', upstreamUrl: result.upstreamUrl, contentType: result.contentType, status: result.status });
-      }
-    } catch (err: unknown) {
-      res.status(500).json({ ok: false, error: (err as Error).message });
-    }
-  });
-
-  app.get('/api/debug/image', createEndpointBlocker({ envVar: 'HYSA_ENABLE_DEBUG_API', label: 'debug' }), async (req, res) => {
-    try {
-      const prompt = (req.query.prompt as string) || 'cat';
-      const encodedPrompt = encodeURIComponent(prompt);
-      const imageUrl = `https://image.pollinations.ai/prompt/${encodedPrompt}?width=1024&height=1024&nofeed=true`;
-      let headStatus: number | null = null;
-      let headError: string | null = null;
-      try {
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 12000);
-        const check = await fetch(imageUrl, { method: 'HEAD', signal: controller.signal });
-        clearTimeout(timeoutId);
-        headStatus = check.status;
-      } catch (err) {
-        headError = (err as Error).message;
-      }
-      res.json({ ok: true, prompt, encodedPrompt, imageUrl, headStatus, headError });
-    } catch (err) {
-      res.status(500).json({ ok: false, error: (err as Error).message });
-    }
+  app.get('/api/debug/image', createEndpointBlocker({ envVar: 'HYSA_ENABLE_DEBUG_API', label: 'debug' }), async (_req, res) => {
+    const status = await getImageStatus();
+    res.json({ ok: status.available, backend: '9Router', available: status.available, model: status.model, reason: status.reason });
   });
 
   app.get('/api/debug/search', createEndpointBlocker({ envVar: 'HYSA_ENABLE_DEBUG_API', label: 'debug' }), async (req, res) => {
@@ -686,7 +671,7 @@ export async function startWebServer(port = 8787, host?: string): Promise<void> 
           console.log(`\n  [HYSA Web] Frontend served on http://${listenHost}:${port}`);
           console.log(`  [HYSA Web] API server listening on port ${port}`);
           console.log(`  [HYSA Web] API routes registered:`);
-          const apiRoutes = ['/api/status', '/api/config', '/api/preferences/:userId', '/api/project/tree', '/api/file', '/api/file/save', '/api/file/preview', '/api/chat', '/api/chat/stream', '/api/chat/continue', '/api/agent/resolve-action', '/api/agent/pending-actions', '/api/run', '/api/yolo', '/api/image/generate', '/api/image/proxy', '/api/debug/image', '/api/debug/search', '/api/fallback', '/api/download/exe'];
+          const apiRoutes = ['/api/status', '/api/config', '/api/preferences/:userId', '/api/project/tree', '/api/file', '/api/file/save', '/api/file/preview', '/api/chat', '/api/chat/stream', '/api/chat/continue', '/api/agent/resolve-action', '/api/agent/pending-actions', '/api/run', '/api/yolo', '/api/image/generate', '/api/image/status', '/api/debug/image', '/api/debug/search', '/api/fallback', '/api/download/exe'];
           for (const r of apiRoutes) console.log(`    · ${r}`);
           console.log(`  [HYSA Web] JSON 404 catch-all active for unmatched /api/*`);
           resolveStart();
@@ -695,7 +680,7 @@ export async function startWebServer(port = 8787, host?: string): Promise<void> 
           console.log(`\n  [HYSA Web] Frontend served on http://localhost:${port}`);
           console.log(`  [HYSA Web] API server listening on port ${port}`);
           console.log(`  [HYSA Web] API routes registered:`);
-          const apiRoutes = ['/api/status', '/api/config', '/api/preferences/:userId', '/api/project/tree', '/api/file', '/api/file/save', '/api/file/preview', '/api/chat', '/api/chat/stream', '/api/chat/continue', '/api/agent/resolve-action', '/api/agent/pending-actions', '/api/run', '/api/yolo', '/api/image/generate', '/api/image/proxy', '/api/debug/image', '/api/debug/search', '/api/fallback', '/api/download/exe'];
+          const apiRoutes = ['/api/status', '/api/config', '/api/preferences/:userId', '/api/project/tree', '/api/file', '/api/file/save', '/api/file/preview', '/api/chat', '/api/chat/stream', '/api/chat/continue', '/api/agent/resolve-action', '/api/agent/pending-actions', '/api/run', '/api/yolo', '/api/image/generate', '/api/image/status', '/api/debug/image', '/api/debug/search', '/api/fallback', '/api/download/exe'];
           for (const r of apiRoutes) console.log(`    · ${r}`);
           console.log(`  [HYSA Web] JSON 404 catch-all active for unmatched /api/*`);
           resolveStart();

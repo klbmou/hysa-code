@@ -32,6 +32,7 @@ import { shouldSearchEntity } from '../../tools/entity-detector.js';
 import { estimateTokens, truncateMessages } from '../../context/tokens.js';
 import { sanitizeStreamToken } from '../../ai/tools.js';
 import { runProcessAsync } from '../../utils/process.js';
+import { generateImage } from '../../ai/image-gen.js';
 import { selectContext, formatSelectedContext } from '../../brain/context-selector.js';
 import { injectWorkspaceMemory } from '../../memory/memory-manager.js';
 import { classifyCommand } from '../../utils/commands.js';
@@ -920,6 +921,23 @@ interface RunCommandRequest {
   command: string;
 }
 
+const IMAGINE_PREFIX_RE = /^\s*\/imagine\b\s*([\s\S]*)$/i;
+
+/**
+ * A leading "/imagine <prompt>" is answered by the image pipeline directly.
+ * Returns null when the message is not an imagine command.
+ */
+export async function handleImagineRequest(
+  userText: string,
+): Promise<{ imageUrl?: string; error?: string; code?: string } | null> {
+  const match = IMAGINE_PREFIX_RE.exec(userText || '');
+  if (!match) return null;
+  const prompt = match[1].trim();
+  if (!prompt) return { error: 'اكتب وصف الصورة بعد /imagine', code: 'IMAGE_BAD_PAYLOAD' };
+  const result = await generateImage(prompt);
+  return { imageUrl: result.imageUrl, error: result.error, code: result.code };
+}
+
 interface ChatResult {
   answerQuality?: import('../../ai/answer-quality.js').AnswerQualityResult;
   sessionId?: string;
@@ -995,6 +1013,15 @@ async function _handleChatStreamInternal(
 
   // Normalize attachments and ensure image detection works across all formats
   req.attachments = normalizeAttachments(req.attachments);
+  const imagineText = [...(req.messages || [])].reverse().find((m) => m.role === 'user')?.content;
+  const imagine = await handleImagineRequest(typeof imagineText === 'string' ? imagineText : '');
+  if (imagine) {
+    const text = imagine.imageUrl ? `![image](${imagine.imageUrl})` : (imagine.error || 'تعذّر إنشاء الصورة الآن.');
+    writeEvent(`data: ${JSON.stringify({ type: 'token', text })}\n\n`);
+    writeEvent(`data: ${JSON.stringify({ type: 'done', fullText: text, toolCalls: [] })}\n\n`);
+    return;
+  }
+
   const hasImages = hasImageAttachments(req.attachments);
 
   // If image attachment exists but no user prompt was provided, default to direct analysis prompt
@@ -1036,7 +1063,7 @@ async function _handleChatStreamInternal(
     if (config.visionModel) console.log(LOG, `[debug] vision provider: ${config.visionModel} (from HYSA_VISION_MODEL)`);
   }
   try {
-    const hasImages = hasImageAttachments(req.attachments);
+  const hasImages = hasImageAttachments(req.attachments);
     const visionAvailable = supportsVision(prov, config.currentModel);
 
     // ── Vision fallback: if images present but current provider not vision-capable ──
@@ -2124,6 +2151,18 @@ async function _handleChatInternal(req: ChatRequest): Promise<ChatResult> {
 
   // Normalize attachments and ensure image detection works across all formats
   req.attachments = normalizeAttachments(req.attachments);
+
+  // A leading "/imagine <prompt>" is answered by the image pipeline directly.
+  const imagineText = [...(req.messages || [])].reverse().find((m) => m.role === 'user')?.content;
+  const imagine = await handleImagineRequest(typeof imagineText === 'string' ? imagineText : '');
+  if (imagine) {
+    return {
+      message: imagine.imageUrl ? `![image](${imagine.imageUrl})` : (imagine.error || 'تعذّر إنشاء الصورة الآن.'),
+      toolCalls: [],
+      ...(imagine.code ? { error: imagine.error } : {}),
+    };
+  }
+
   const hasImages = hasImageAttachments(req.attachments);
 
   // If image attachment exists but no user prompt was provided, default to direct analysis prompt
@@ -2774,117 +2813,6 @@ async function _handleChatInternal(req: ChatRequest): Promise<ChatResult> {
 // ── Exported for testing ──────────────────────────────
 
 export { getVisionFallbackCandidates, getVisionFallbackErrorMessage, sanitizeMessagesForTextModel, VISION_FALLBACK_ORDER };
-// ── Image generation via Pollinations free API ──
-
-export async function handleImageGen(prompt: string): Promise<{ imageUrl?: string; error?: string }> {
-  const encodedPrompt = encodeURIComponent(prompt);
-  const imageUrl = `https://image.pollinations.ai/prompt/${encodedPrompt}?width=1024&height=1024&nofeed=true`;
-  console.log(`[WebImage] prompt="${prompt}" encoded="${encodedPrompt}" url="${imageUrl}"`);
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 12000);
-  try {
-    const check = await fetch(imageUrl, { method: 'HEAD', signal: controller.signal });
-    clearTimeout(timeoutId);
-    console.log(`[WebImage] HEAD status=${check.status} ok=${check.ok} for: "${prompt}"`);
-    if (!check.ok) {
-      console.log(`[WebImage] HEAD non-ok (${check.status}) but returning URL anyway — browser may load it directly`);
-    }
-  } catch (err) {
-    clearTimeout(timeoutId);
-    const msg = (err as Error).message;
-    console.log(`[WebImage] HEAD fetch failed: ${msg} — returning direct URL anyway for browser to try`);
-  }
-  return { imageUrl };
-}
-
-// ── Image proxy — fetches image bytes server-side ──
-
-const PROXY_HEADERS = {
-  'Accept': 'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8',
-  'User-Agent': 'Mozilla/5.0 HYSA-Web-ImageProxy/1.0',
-  'Cache-Control': 'no-cache',
-};
-
-function buildUpstreamUrls(encoded: string): string[] {
-  return [
-    `https://image.pollinations.ai/prompt/${encoded}?width=1024&height=1024&nofeed=true`,
-    `https://image.pollinations.ai/prompt/${encoded}`,
-    `https://pollinations.ai/p/${encoded}`,
-  ];
-}
-
-async function tryFetchUpstream(url: string, signal: AbortSignal, attempt: number): Promise<{
-  ok: boolean; buffer?: Buffer; contentType?: string; upstreamUrl: string; status?: number;
-  error?: string;
-}> {
-  try {
-    const response = await fetch(url, { signal, headers: PROXY_HEADERS });
-    const contentType = response.headers.get('content-type') || '';
-    const status = response.status;
-    console.log(`[ImageProxy] attempt=${attempt} url="${url}" status=${status} contentType="${contentType}"`);
-    if (!response.ok) {
-      console.log(`[ImageProxy] attempt=${attempt} FAILED status=${status} contentType="${contentType}"`);
-      return { ok: false, error: `Upstream returned ${status}`, upstreamUrl: url, status, contentType };
-    }
-    if (!contentType.startsWith('image/')) {
-      console.log(`[ImageProxy] attempt=${attempt} BAD_CONTENT_TYPE status=${status} contentType="${contentType}"`);
-      return { ok: false, error: `Non-image content-type: ${contentType}`, upstreamUrl: url, status, contentType };
-    }
-    const arrayBuffer = await response.arrayBuffer();
-    const buffer = Buffer.from(arrayBuffer);
-    const bytes = buffer.length;
-    console.log(`[ImageProxy] attempt=${attempt} status=${status} contentType="${contentType}" bytes=${bytes}`);
-    if (bytes === 0) {
-      console.log(`[ImageProxy] attempt=${attempt} UPSTREAM_EMPTY_BODY status=${status} contentType="${contentType}"`);
-      return { ok: false, error: 'EMPTY_IMAGE_BODY', upstreamUrl: url, status, contentType };
-    }
-    if (bytes < 1000) {
-      console.log(`[ImageProxy] attempt=${attempt} TOO_SMALL bytes=${bytes} contentType="${contentType}"`);
-      return { ok: false, error: `Image body too small: ${bytes} bytes`, upstreamUrl: url, status, contentType };
-    }
-    return { ok: true, buffer, contentType, upstreamUrl: url };
-  } catch (err) {
-    const msg = (err as Error).message;
-    console.log(`[ImageProxy] attempt=${attempt} FETCH_FAILED error="${msg}"`);
-    return { ok: false, error: msg, upstreamUrl: url };
-  }
-}
-
-export async function handleImageProxy(prompt: string): Promise<{
-  ok: boolean; buffer?: Buffer; contentType?: string; upstreamUrl?: string; error?: string; status?: number;
-}> {
-  const encodedPrompt = encodeURIComponent(prompt);
-  const urls = buildUpstreamUrls(encodedPrompt);
-  console.log(`[ImageProxy] prompt="${prompt}" attempts=${urls.length}`);
-
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 20000);
-
-  try {
-    for (let i = 0; i < urls.length; i++) {
-      if (controller.signal.aborted) break;
-      const result = await tryFetchUpstream(urls[i], controller.signal, i + 1);
-      if (controller.signal.aborted) break;
-      if (result.ok && result.buffer) {
-        clearTimeout(timeoutId);
-        console.log(`[ImageProxy] OK contentType="${result.contentType}" bytes=${result.buffer.length}`);
-        return { ok: true, buffer: result.buffer, contentType: result.contentType, upstreamUrl: result.upstreamUrl };
-      }
-    }
-    clearTimeout(timeoutId);
-    console.log(`[ImageProxy] ALL_ATTEMPTS_FAILED`);
-    return { ok: false, error: 'All upstream URLs failed or returned empty bodies', upstreamUrl: urls[0] };
-  } catch (err) {
-    clearTimeout(timeoutId);
-    const msg = (err as Error).message;
-    console.log(`[ImageProxy] FATAL: ${msg}`);
-    return { ok: false, error: msg };
-  }
-}
-
-
-
-
 
 export async function handleChat(req: ChatRequest): Promise<ChatResult> {
   const session = getOrCreateWebSession(req.sessionId);

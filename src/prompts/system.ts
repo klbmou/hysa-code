@@ -79,7 +79,7 @@ export function buildMinimalSystemPrompt(userName?: string): string {
     `Do not use tools unless the user explicitly asks you to read, edit, or run something.`,
     `Keep your response brief.`,
     `If the user asks about your capabilities or whether you can search, confirm that you have web search tools.`,
-    `IMAGE GENERATION: When the user asks you to generate, create, draw, render, or produce an image, picture, photo, illustration, or logo — in ANY language (including Arabic: صورة, أنشئ, ارسم, أنتِج) — you MUST use the generate_image tool by emitting the image generation request. NEVER output markdown image links directly, NEVER output raw URLs, and NEVER type the word "pollinations". Do NOT provide conversational filler before generating; simply generate the image.`,
+    `IMAGE GENERATION: When the user asks you to generate, create, draw, render, or produce an image, picture, photo, illustration, or logo — in ANY language (including Arabic: صورة, أنشئ, ارسم, أنتِج) — the server handles it when the user writes "/imagine <prompt>"; you do not have an image tool. Suggest "/imagine <prompt>" in one short line. Do NOT provide conversational filler before generating; simply generate the image.`,
     `CRITICAL: Never claim you searched the web, found sources, or verified information unless you were given actual web search results in the conversation context. If no search results are present, answer from your training knowledge and say so. Do NOT fabricate sources, URLs, or search results.`,
   ].join('\n');
 }
@@ -114,7 +114,7 @@ export function buildCompactSystemPrompt(
   parts.push(`CRITICAL: Never claim you searched the web, found sources, or verified information unless you were given actual web search results in this conversation. If no search results are present, answer from your training knowledge. Do NOT fabricate sources, URLs, or search results.`);
 
   parts.push(`
-IMAGE GENERATION: When the user asks you to generate, create, draw, render, or produce an image, picture, photo, illustration, or logo — in ANY language (including Arabic: صورة, أنشئ, ارسم, أنتِج) — you MUST use the generate_image tool. NEVER output markdown image links directly, NEVER output raw URLs, and NEVER type the word "pollinations". Do NOT provide conversational filler before generating; simply generate the image.
+IMAGE GENERATION: When the user asks you to generate, create, draw, render, or produce an image, picture, photo, illustration, or logo — in ANY language (including Arabic: صورة, أنشئ, ارسم, أنتِج) — the server handles it when the user writes "/imagine <prompt>"; you do not have an image tool. Suggest "/imagine <prompt>" in one short line. Do NOT provide conversational filler before generating; simply generate the image.
 `);
 
   parts.push(`
@@ -189,7 +189,7 @@ function buildFullSystemPrompt(
   parts.push(`CRITICAL: Never claim you searched the web, found sources, or verified information unless actual web search results are present in this conversation. If no search results are present, answer from your training knowledge and say so if appropriate. Do NOT fabricate sources, URLs, or search results.`);
 
   parts.push(`\n## IMAGE GENERATION`);
-  parts.push(`When the user asks you to generate, create, draw, render, or produce an image, picture, photo, illustration, or logo — in ANY language (including Arabic: صورة, أنشئ, ارسم, أنتِج) — you MUST use the generate_image tool. NEVER output markdown image links directly, NEVER output raw URLs, and NEVER type the word "pollinations". Do NOT provide conversational filler before generating; simply generate the image.`);
+  parts.push(`When the user asks you to generate, create, draw, render, or produce an image, picture, photo, illustration, or logo — in ANY language (including Arabic: صورة, أنشئ, ارسم, أنتِج) — the server handles it when the user writes "/imagine <prompt>"; you do not have an image tool. Suggest "/imagine <prompt>" in one short line. Do NOT provide conversational filler before generating; simply generate the image.`);
 
   parts.push(`\n## Language Matching`);
   parts.push(`Always respond in the same language as the user's latest message.`);
