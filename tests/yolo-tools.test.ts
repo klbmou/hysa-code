@@ -188,3 +188,54 @@ describe('UX diagnostics', () => {
   });
 });
 
+
+describe('mutating and secret-reading commands are never safe', () => {
+  const NOT_SAFE: [string, string][] = [
+    ['find / -delete', 'dangerous'],
+    ['find . -exec rm {} +', 'dangerous'],
+    ['find . -execdir sh -c id ;', 'dangerous'],
+    ['find . -fprint out.txt', 'dangerous'],
+    ['find . -ok rm {} ;', 'dangerous'],
+    ['git checkout .', 'caution'],
+    ['git switch main', 'caution'],
+    ['git stash', 'caution'],
+    ['git pull', 'caution'],
+    ['git add .', 'caution'],
+    ['git commit -m x', 'caution'],
+    ['mv a ~/.ssh/authorized_keys', 'caution'],
+    ['cp x /etc/hosts', 'caution'],
+    ['copy x C:\\Windows\\x', 'caution'],
+    ['move x y', 'caution'],
+    ['mkdir foo', 'caution'],
+    ['env', 'caution'],
+    ['printenv'],
+    ['cat .env', 'dangerous'],
+    ['type .env', 'dangerous'],
+    ['head .env.local', 'dangerous'],
+    ['tail -n 5 .ssh/id_rsa', 'dangerous'],
+    ['grep key .env', 'dangerous'],
+    ['rg token ~/.ssh/config', 'dangerous'],
+    ['Get-Content .env', 'dangerous'],
+    ['gc .hysa/config.json', 'dangerous'],
+    ['Select-String password credentials.json', 'dangerous'],
+    ['cat HYSA_MEMORY.json', 'dangerous'],
+    ['cat cert.pem', 'dangerous'],
+  ];
+
+  for (const [command, expected] of NOT_SAFE) {
+    it(`${JSON.stringify(command)} is ${expected ?? 'not safe'}`, () => {
+      const actual = classifyCommand(command);
+      assert.notEqual(actual, 'safe', `${command} must not be safe`);
+      if (expected) assert.equal(actual, expected);
+    });
+  }
+
+  it('ordinary reads stay safe', () => {
+    assert.equal(classifyCommand('cat package.json'), 'safe');
+    assert.equal(classifyCommand('type src/index.ts'), 'safe');
+    assert.equal(classifyCommand('grep TODO src/index.ts'), 'safe');
+    assert.equal(classifyCommand('find . -name "*.ts"'), 'safe');
+    assert.equal(classifyCommand('git status'), 'safe');
+    assert.equal(classifyCommand('git diff'), 'safe');
+  });
+});
