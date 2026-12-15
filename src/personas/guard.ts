@@ -1,4 +1,5 @@
 import type { PersonaErrorCode, PersonaLanguage } from './types.js';
+import { detectSecrets } from '../utils/secrets.js';
 
 /**
  * Stock openers that make a persona sound robotic. Matched case-insensitively
@@ -49,43 +50,55 @@ const PROVIDER_NAMES = [
   'hysa ai',
 ];
 
-const LEAK_PATTERNS: { name: string; re: RegExp }[] = [
-  { name: 'stack_trace', re: /\bat\s+[\w$.]+\s*\([^)\n]*:\d+:\d+\)/ },
-  { name: 'error_prefix', re: /^\s*Error:\s/m },
-  { name: 'status_code', re: /\b(429|500|502|503|504)\b/ },
+/**
+ * Error-shaped content that must never reach a user as model output.
+ * Deliberately narrow: normal prose (prices like "500", brand names like
+ * "Google") must pass through untouched.
+ */
+const OUTPUT_LEAK_PATTERNS: { name: string; re: RegExp }[] = [
+  { name: 'stack_trace', re: /\bat\s+[\w$.<>]+\s*\([^)\n]*:\d+:\d+\)/ },
+  { name: 'error_prefix', re: /^\s*(?:Error|TypeError|RangeError|SyntaxError|ReferenceError|AggregateError|Unhandled|FATAL|Traceback)\b[^\n]*:/m },
   { name: 'json_error', re: /"(error|stack|code)"\s*:/ },
   { name: 'file_path_win', re: /[A-Za-z]:\\[^\s"'<>|]+/ },
   { name: 'file_path_nix', re: /(^|\s)\/(?:home|usr|tmp|var|opt|root)\/[^\s"'<>|]+/ },
   { name: 'node_internal', re: /\b(node:internal|ERR_[A-Z_]+|UnhandledPromiseRejection)\b/ },
 ];
 
+/**
+ * Leaks that only matter for INTERNAL error text (never for model output):
+ * provider/model names and bare HTTP status codes.
+ */
+const ERROR_LEAK_PATTERNS: { name: string; re: RegExp }[] = [
+  { name: 'status_code', re: /\b(429|500|502|503|504)\b/ },
+];
+
 const FRIENDLY: Record<PersonaErrorCode, { arabic: string; english: string }> = {
   NAGHAM_UNAUTHORIZED: {
-    arabic: 'لا أستطيع الوصول الآن. تأكدي أن المفتاح صحيح.',
+    arabic: 'لا أستطيع الوصول الآن. المفتاح غير صالح أو مفقود.',
     english: 'I cannot reach the service right now. Please check the key.',
   },
   NAGHAM_RATE_LIMITED: {
-    arabic: 'طلبات كثيرة بسرعة. انتظر لحظة قصيرة ثم جرّب مرة أخرى.',
+    arabic: 'طلبات كثيرة بسرعة. ستتوفر الخدمة بعد لحظات قصيرة.',
     english: 'Too many requests. Wait a moment and try again.',
   },
   NAGHAM_BUSY: {
-    arabic: 'مشغولة قليلًا الآن. جرّب بعد لحظات.',
+    arabic: 'مشغولة قليلًا الآن. يمكن المحاولة بعد لحظات.',
     english: 'I am busy right now. Try again in a moment.',
   },
   NAGHAM_TIMEOUT: {
-    arabic: 'استغرق الرد وقتًا أطول من المتوقع. جرّب مرة أخرى.',
+    arabic: 'استغرق الرد وقتًا أطول من المتوقع. يمكن إعادة المحاولة.',
     english: 'The reply took too long. Please try again.',
   },
   NAGHAM_PROVIDER_DOWN: {
-    arabic: 'الخدمة غير متاحة مؤقتًا. جرّب بعد قليل.',
+    arabic: 'الخدمة غير متاحة مؤقتًا. يمكن المحاولة بعد قليل.',
     english: 'The service is temporarily unavailable. Try again shortly.',
   },
   NAGHAM_EMPTY_REPLY: {
-    arabic: 'لم يصلني رد هذه المرة. أعيدي السؤال من فضلك.',
+    arabic: 'لم يصلني رد هذه المرة. يمكن إعادة صياغة السؤال والمحاولة.',
     english: 'I did not get a reply this time. Please rephrase and retry.',
   },
   NAGHAM_BAD_REQUEST: {
-    arabic: 'لم أفهم الطلب. اكتبي رسالة أوضح.',
+    arabic: 'لم أفهم الطلب. الرجاء إرسال رسالة أوضح.',
     english: 'I did not understand the request. Please make it clearer.',
   },
   NAGHAM_NOT_FOUND: {
@@ -93,7 +106,7 @@ const FRIENDLY: Record<PersonaErrorCode, { arabic: string; english: string }> = 
     english: 'That path does not exist.',
   },
   NAGHAM_INTERNAL: {
-    arabic: 'حدث خطأ غير متوقع. جرّب مرة أخرى بعد لحظة.',
+    arabic: 'حدث خطأ غير متوقع. يمكن المحاولة بعد لحظة.',
     english: 'Something unexpected happened. Try again in a moment.',
   },
 };
@@ -108,7 +121,7 @@ export function friendlyErrorMessage(
   return requestId ? `${text} (المرجع: ${requestId})` : text;
 }
 
-function stripStockOpeners(text: string, openers: string[]): string {
+export function stripStockOpeners(text: string, openers: string[]): string {
   let out = text.trimStart();
   let changed = true;
   while (changed) {
@@ -137,21 +150,41 @@ export interface SanitizeResult {
   leakReasons: string[];
 }
 
-/** Detect internal leaks (stack traces, status codes, provider names, paths, secrets). */
+/**
+ * Detect leaks in MODEL OUTPUT: only error-shaped content (stack traces,
+ * "Error:" prefixes, JSON error blobs, absolute file paths, internal node
+ * markers) and secret-looking strings. Provider names and bare status codes
+ * are intentionally NOT flagged here - a normal answer may mention "Google"
+ * or a price of "500".
+ */
 export function detectLeaks(text: string, secretPatterns: RegExp[] = []): string[] {
   const reasons: string[] = [];
+  for (const { name, re } of OUTPUT_LEAK_PATTERNS) {
+    if (re.test(text)) reasons.push(name);
+  }
+  if (detectSecrets(text).length > 0) reasons.push('secret');
+  for (const pattern of secretPatterns) {
+    if (reasons.includes('secret')) break;
+    if (new RegExp(pattern.source, pattern.flags.replace('g', '')).test(text)) {
+      reasons.push('secret');
+    }
+  }
+  return reasons;
+}
+
+/**
+ * Detect leaks in INTERNAL ERROR MESSAGES (provider names, status codes and
+ * the output patterns). Used to decide whether an error text is safe to show;
+ * never applied to a normal model reply.
+ */
+export function detectErrorLeaks(text: string, secretPatterns: RegExp[] = []): string[] {
+  const reasons = detectLeaks(text, secretPatterns);
   const lower = text.toLowerCase();
   for (const provider of PROVIDER_NAMES) {
     if (lower.includes(provider)) reasons.push(`provider:${provider}`);
   }
-  for (const { name, re } of LEAK_PATTERNS) {
+  for (const { name, re } of ERROR_LEAK_PATTERNS) {
     if (re.test(text)) reasons.push(name);
-  }
-  for (const pattern of secretPatterns) {
-    if (new RegExp(pattern.source, pattern.flags.replace('g', '')).test(text)) {
-      reasons.push('secret');
-      break;
-    }
   }
   return reasons;
 }

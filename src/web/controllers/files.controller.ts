@@ -1,7 +1,7 @@
 import { loadConfig, saveConfig, PROVIDER_DEFAULTS, PROVIDER_TIERS, PROVIDER_MODELS, TIER_LABELS, LOCAL_FREE_PROVIDERS, COMPACT_PROMPT_PROVIDERS, getDefaultProviderFromEnv } from "../../config/keys.js";
 import type { ProviderType, HysaConfig } from "../../config/keys.js";
 import { getProjectInfo } from "../../context/builder.js";
-import { readFile, shouldIgnore } from "../../files/reader.js";
+import { readFile, shouldIgnoreRealPath } from "../../files/reader.js";
 import { writeFileWithBackup, previewEdit } from "../../files/writer.js";
 import { resolveInsideRoot, isSafePathError } from "../../files/safe-path.js";
 import { getGitInfo } from "../../utils/git.js";
@@ -48,7 +48,7 @@ export function getFileContent(filePath: string): { content: string | null; erro
     } catch (err) {
     return { content: null, error: isSafePathError(err) ? err.message : 'Invalid path' };
     }
-    if (shouldIgnore(fullPath, cwd)) {
+    if (shouldIgnoreRealPath(fullPath, cwd)) {
     return { content: null, error: 'File is ignored (e.g. .env, node_modules)' };
     }
 
@@ -68,7 +68,7 @@ export function saveFile(path: string, content: string): { success: boolean; err
     } catch (err) {
     return { success: false, error: isSafePathError(err) ? err.message : 'Invalid path' };
     }
-    if (shouldIgnore(fullPath, cwd)) {
+    if (shouldIgnoreRealPath(fullPath, cwd)) {
     return { success: false, error: 'Cannot save: file is ignored or protected' };
     }
 
@@ -93,7 +93,7 @@ export function getFilePreview(path: string, content: string): string | null {
     } catch {
     return null;
     }
-    if (shouldIgnore(fullPath, cwd)) return null;
+    if (shouldIgnoreRealPath(fullPath, cwd)) return null;
     return previewEdit(fullPath, content);
 }
 

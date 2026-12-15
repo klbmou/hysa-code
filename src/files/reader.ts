@@ -1,5 +1,5 @@
-import { readFileSync, existsSync } from 'node:fs';
-import { relative, resolve, normalize } from 'node:path';
+import { readFileSync, existsSync, realpathSync } from 'node:fs';
+import { relative, resolve, normalize, dirname, basename, join } from 'node:path';
 import { resolveInsideRoot } from './safe-path.js';
 
 export function isPathTraversal(filePath: string, projectRoot: string): boolean {
@@ -160,14 +160,51 @@ export function shouldIgnore(filePath: string, rootDir: string): boolean {
   const parts = rel.split('/').filter(Boolean);
   const fileName = parts[parts.length - 1] || '';
   const dirs = parts.slice(0, -1);
+  // Case-insensitive on every platform (Windows is case-insensitive by nature;
+  // on POSIX a NODE_MODULES/.ENV entry is a mistake and ignoring it is safe).
+  const lowerName = fileName.toLowerCase();
 
   // Directory names only count as directory segments — `src/rebuild.ts` and
   // `docs/build-notes.md` must stay accessible.
-  if (dirs.some(dir => IGNORED_DIR_SEGMENTS.has(dir))) return true;
+  if (dirs.some(dir => IGNORED_DIR_SEGMENTS.has(dir.toLowerCase()))) return true;
 
-  if (IGNORED_FILE_NAMES.has(fileName)) return true;
-  if (fileName === '.env' || fileName.startsWith('.env.')) return true;
-  if (IGNORED_FILE_EXTENSIONS.some(ext => fileName.endsWith(ext))) return true;
+  if (IGNORED_FILE_NAMES.has(lowerName)) return true;
+  if (lowerName === '.env' || lowerName.startsWith('.env.')) return true;
+  if (IGNORED_FILE_EXTENSIONS.some(ext => lowerName.endsWith(ext.toLowerCase()))) return true;
 
   return false;
+}
+
+/**
+ * Run shouldIgnore on the REAL path (symlinks/junctions resolved), so a link
+ * named innocently cannot point at node_modules/.git/.env and bypass the rules.
+ * The root is resolved the same way so relative() stays meaningful.
+ */
+export function shouldIgnoreRealPath(filePath: string, rootDir: string): boolean {
+  // Resolve BOTH through the same real path base. The root may contain 8.3
+  // short names (e.g. RUNNER~1 on CI) and the file may not exist yet, so we
+  // resolve the nearest existing ancestor and re-append the missing suffix.
+  let realRoot = resolve(rootDir);
+  try {
+    realRoot = realpathSync.native(realRoot);
+  } catch {
+    // keep the resolved path
+  }
+
+  let existing = resolve(filePath);
+  const suffix: string[] = [];
+  while (!existsSync(existing)) {
+    const parent = dirname(existing);
+    if (parent === existing) break;
+    suffix.unshift(basename(existing));
+    existing = parent;
+  }
+  let realExisting = existing;
+  try {
+    realExisting = realpathSync.native(existing);
+  } catch {
+    // keep the resolved path
+  }
+  const realFile = join(realExisting, ...suffix);
+  return shouldIgnore(realFile, realRoot);
 }

@@ -26,21 +26,26 @@ const SAFE_PATTERNS: RegExp[] = [
   /^vitest\s+/i,
   /^jest\s+/i,
   /^mocha\s+/i,
-  /^git\s+(status|log|diff|branch|add|commit|pull|checkout|switch|stash)\b/i,
+  // Read-only git only: state-changing subcommands are handled below.
+  /^git\s+(status|log|diff|show|blame)\b/i,
   /^ls\b/i, /^dir\b/i, /^pwd\b/i, /^whoami\b/i, /^which\s+/i,
   /^cat\s+/i, /^type\s+/i, /^head\s+/i, /^tail\s+/i,
   /^echo\s+/i, /^printf\s+/i,
-  /^cd\s+/i, /^mkdir\s+/i,
+  /^cd\s+/i,
   /^rg\s+/i, /^grep\s+/i, /^find\s+/i,
-  /^cp\s+/i, /^copy\s+/i, /^move\s+/i, /^mv\s+/i,
   /^sort\s+/i, /^uniq\s+/i, /^wc\s+/i,
   /^date\s+/i, /^time\s+/i,
-  /^env\s+/i, /^printenv\s+/i,
   /^uname\s+/i, /^hostname\s+/i,
 ];
 
 const CAUTION_PATTERNS: RegExp[] = [
   /^git\s+(push\s+--force|reset|rebase|merge|cherry-pick)\b/i,
+  // State-changing git subcommands: never auto-safe.
+  /^git\s+(add|commit|pull|checkout|switch|stash|branch|restore|tag|remote)\b/i,
+  // Filesystem mutations: overwrite or move arbitrary destinations.
+  /^(cp|copy|mv|move|mkdir|md|robocopy|xcopy)\s+/i,
+  // Environment dumps/wrappers can print or override secrets.
+  /^(env|printenv)\b/i,
   // `git push` can publish code/credentials — never auto-safe.
   /^git\s+push\b/i,
   /^rm\s+/i,
@@ -279,10 +284,20 @@ function extractInterpolations(command: string): string[] {
   return inner;
 }
 
+/** Paths whose CONTENT is secret: reading them must never be "safe". */
+const SENSITIVE_PATH_RE = /(^|[\s"'=:\\/])(\.env(\.|\s|$|[\\/])|\.ssh([\\/]|\s|$)|[^\s]*\.pem\b|id_rsa|id_dsa|id_ed25519|credentials(\.json)?|\.hysa([\\/]|\s|$)|HYSA_MEMORY\.json)/i;
+
+/** Read-only commands that could read a secret file. */
+const READER_RE = /^(cat|type|more|less|head|tail|grep|rg|Get-Content|gc|Select-String|find|findstr)\b/i;
+
 function classifySegment(segment: string, depth: number = 0): CommandSafety {
   for (const pattern of DANGEROUS_PATTERNS) {
     if (pattern.test(segment)) return 'dangerous';
   }
+  // Reading a secret file is never safe, however harmless the command looks.
+  if (READER_RE.test(segment) && SENSITIVE_PATH_RE.test(segment)) return 'dangerous';
+  // find can delete, execute or write via its action flags.
+  if (/^find\b/i.test(segment) && /\s-(delete|exec|execdir|ok|fprint|fprint0|fprintf|ls)\b/i.test(segment)) return 'dangerous';
   // Redirection writes to attacker-chosen paths or reads arbitrary files —
   // force approval even for otherwise-safe commands (`echo … > ~/.bashrc`).
   if (hasShellRedirection(segment)) return 'caution';

@@ -6,7 +6,7 @@ import { securityHeaders } from './security.js';
 import { getAllowedOrigins, isLoopbackAddress } from './security.js';
 import { friendlyErrorMessage } from '../personas/guard.js';
 import { createPublicCors, createPublicOriginGuard } from './public-surface.js';
-import { createNaghamRouter, getNaghamApiKeys } from './routes/nagham.routes.js';
+import { createNaghamRouter, getNaghamApiKeys, assertNaghamKeysUsable } from './routes/nagham.routes.js';
 
 let _publicServerRef: Server | null = null;
 export function getPublicServerRef(): Server | null {
@@ -28,11 +28,13 @@ export function resolvePublicBind(env: NodeJS.ProcessEnv = process.env): { port:
  */
 export function assertPublicStartupConfig(env: NodeJS.ProcessEnv = process.env): void {
   const tunnelMode = env.NODE_ENV === 'production' || !!env.HYSA_PUBLIC_URL;
-  if (tunnelMode && getNaghamApiKeys(env.HYSA_NAGHAM_API_KEYS).length === 0) {
+  const keys = getNaghamApiKeys(env.HYSA_NAGHAM_API_KEYS);
+  if (tunnelMode && keys.length === 0) {
     throw new Error(
       'HYSA_NAGHAM_API_KEYS is required when NODE_ENV=production or HYSA_PUBLIC_URL is set. Refusing to start the public Nagham server without client keys.',
     );
   }
+  assertNaghamKeysUsable(keys);
 }
 
 function parseHostname(hostHeader: string): string {

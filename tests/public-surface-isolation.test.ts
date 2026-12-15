@@ -160,8 +160,12 @@ describe('public bind and startup config', () => {
   });
 
   it('passes with keys, and outside tunnel mode', () => {
-    assert.doesNotThrow(() => assertPublicStartupConfig({ NODE_ENV: 'production', HYSA_NAGHAM_API_KEYS: 'k1' }));
+    assert.doesNotThrow(() => assertPublicStartupConfig({ NODE_ENV: 'production', HYSA_NAGHAM_API_KEYS: 'k'.repeat(32) }));
     assert.doesNotThrow(() => assertPublicStartupConfig({}));
+  });
+
+  it('rejects too-short keys in tunnel mode', () => {
+    assert.throws(() => assertPublicStartupConfig({ NODE_ENV: 'production', HYSA_NAGHAM_API_KEYS: 'k1' }), /at least 32 characters/);
   });
 
   it('coding server binds loopback in production unless HYSA_HOST is set', () => {

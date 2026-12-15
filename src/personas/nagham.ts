@@ -26,9 +26,26 @@ const NAGHAM_IDENTITY = `أنتِ «نغم»، رفيقة ذكية مستقلة 
 - لا تعرضي رسائل خطأ تقنية أو أرقام حالات أو مسارات ملفات. إذا حدث خطأ، قدّمي جملة عربية ودّية واحدة مفيدة.
 - لا تدّعي تنفيذًا أو بحثًا أو قراءة ملفات من دون نتيجة حقيقية. إذا لم تعرفي، قولي ذلك بوضوح.`;
 
+export const MAX_USER_NAME_LENGTH = 40;
+
+/**
+ * Sanitize a display name before it is embedded in a system prompt:
+ * cap at 40 chars, drop control chars/newlines and markdown headings.
+ */
+export function sanitizeUserName(raw: string | undefined | null): string {
+  if (typeof raw !== 'string') return '';
+  const cleaned = raw
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\u0000-\u001F\u007F-\u009F\u200B-\u200D\u2028\u2029\uFEFF]/g, ' ')
+    .replace(/[#*`_>\[\]|]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cleaned.slice(0, MAX_USER_NAME_LENGTH).trim();
+}
+
 export function buildNaghamPersonaPrompt(options: PersonaPromptOptions = {}): string {
   const parts = [NAGHAM_IDENTITY];
-  const userName = options.userName?.trim();
+  const userName = sanitizeUserName(options.userName);
 
   if (userName) {
     parts.push(`## عن المستخدم\nاسمه ${userName}. ناديه باسمه عند المناسبة فقط، من دون مبالغة.`);

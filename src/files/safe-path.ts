@@ -7,6 +7,7 @@ export type SafePathErrorCode =
   | 'ABSOLUTE_PATH'
   | 'PATH_TRAVERSAL'
   | 'WINDOWS_DEVICE_PATH'
+  | 'WINDOWS_SHORT_NAME'
   | 'SYMLINK_ESCAPE';
 
 export class SafePathError extends Error {
@@ -56,7 +57,7 @@ function realpathNearestExisting(target: string): string {
   let current = target;
   for (;;) {
     try {
-      return realpathSync(current);
+      return realpathSync.native(current);
     } catch (err) {
       const parent = dirname(current);
       if (parent === current) throw err;
@@ -105,6 +106,10 @@ export function resolveInsideRoot(root: string, userPath: string): string {
   if (hasWindowsReservedSegment(raw)) {
     throw new SafePathError('WINDOWS_DEVICE_PATH', 'Windows reserved device names are not allowed');
   }
+  // 8.3 short names (ENV~1, PROGRA~2) alias a different real path; reject them.
+  if (raw.split(/[\\/]/).some((segment) => /~\d/.test(segment))) {
+    throw new SafePathError('WINDOWS_SHORT_NAME', 'Windows 8.3 short-name segments are not allowed');
+  }
   if (hasWindowsNormalizedSegment(raw)) {
     throw new SafePathError('WINDOWS_DEVICE_PATH', 'Path segments with trailing dots or spaces are not allowed');
   }
@@ -125,7 +130,7 @@ export function resolveInsideRoot(root: string, userPath: string): string {
 
   let realRoot: string;
   try {
-    realRoot = realpathSync(rootResolved);
+    realRoot = realpathSync.native(rootResolved);
   } catch {
     realRoot = rootResolved;
   }
@@ -133,7 +138,7 @@ export function resolveInsideRoot(root: string, userPath: string): string {
   if (existsSync(candidate)) {
     let realCandidate: string;
     try {
-      realCandidate = realpathSync(candidate);
+      realCandidate = realpathSync.native(candidate);
     } catch {
       realCandidate = candidate;
     }

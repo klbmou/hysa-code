@@ -128,7 +128,7 @@ if ($remoteMode) {
 
 $codingBase = "http://127.0.0.1:$codingPort"
 $publicBase = "http://127.0.0.1:$publicPort"
-$smokeKey = if ($NaghamKey) { $NaghamKey } else { "smoke-nagham-key" }
+$smokeKey = if ($NaghamKey) { $NaghamKey } else { "smoke-nagham-key-0123456789abcdef" }
 $badKey = "definitely-wrong-key"
 
 try {

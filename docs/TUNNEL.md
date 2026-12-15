@@ -31,7 +31,15 @@ $env:PORT = "8787"
 ```
 
 In tunnel mode (`NODE_ENV=production` or `HYSA_PUBLIC_URL` set) the public
-server refuses to start without `HYSA_NAGHAM_API_KEYS`. See `docs/ENV.md`.
+server refuses to start without `HYSA_NAGHAM_API_KEYS` (each key at least 32
+chars - generate with `node scripts/gen-key.mjs`). See `docs/ENV.md`.
+
+Required keys by process:
+
+| Process | Required in production |
+| --- | --- |
+| `hysa-coding` | `HYSA_PUBLIC_API_KEY` |
+| `hysa-public` | `HYSA_NAGHAM_API_KEYS` |
 
 ## Public surface guarantees
 

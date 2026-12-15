@@ -1,5 +1,46 @@
 # Changelog
 
+## v2.0.3 (Review fixes)
+
+Security and correctness fixes for the Nagham surface, the command classifier
+and file-path handling.
+
+### Security
+- Output guard no longer rewrites normal answers: provider names and bare
+  status codes are flagged only in internal error text. Model output is
+  flagged only for error-shaped content (stack traces, "Error:" prefixes,
+  JSON error blobs, absolute paths, secret patterns).
+- Nagham API keys must be at least 32 chars; the public server refuses to
+  start otherwise. Failed authentication is rate limited per IP before the
+  key comparison.
+- Nagham rate limits are configurable (`HYSA_NAGHAM_RATE_PER_KEY`,
+  `HYSA_NAGHAM_RATE_PER_IP`, `HYSA_NAGHAM_CONCURRENCY`) and an optional
+  `x-hysa-user` header gives per-end-user budgets.
+- A user name passed to the Nagham persona is capped at 40 chars and stripped
+  of control characters, newlines and markdown headings.
+- Command classifier: `find -delete/-exec/-ok/-fprint`, `cp/mv/copy/move/mkdir`,
+  state-changing git subcommands, `env/printenv`, and reads of secret files
+  (`.env*`, `.ssh`, `*.pem`, `id_rsa*`, `credentials`, `.hysa`) are no longer
+  "safe".
+- `getClientIP` no longer trusts the leftmost `X-Forwarded-For` entry.
+- `shouldIgnore` matches case-insensitively, `safe-path` rejects 8.3
+  short names and resolves real paths, and file controllers check the real
+  path before serving.
+
+### Fixed
+- Streaming no longer trims tokens: leading spaces and whitespace-only
+  tokens are preserved, stock openers are stripped once from a buffered
+  prefix, and leak detection runs on the accumulated text.
+- Stream lifecycle: the LLM request is aborted on client disconnect or
+  timeout, and the concurrency slot is released only after the upstream
+  settled.
+
+### Changed
+- `scripts/deploy-global.ps1` no longer contains or prints real-looking keys.
+- PM2 config uses `HYSA_HOST` (the variable the web server reads).
+- `docs/ENV.md`, `docs/TUNNEL.md` and `docs/NAGHAM_INTEGRATION.md` document the
+  required keys per process and the new settings.
+
 ## v2.0.2 (Pre-tunnel audit)
 
 Follow-up audit of v2.0.1 before the tunnel is opened. No breaking API changes.
