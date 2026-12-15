@@ -86,6 +86,16 @@ export default function Composer({ onSend, loading, onCancel, prefillValue, onCl
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
+  // Image generation availability comes from the server (9Router image models).
+  const [imageStatus, setImageStatus] = useState<{ available: boolean; reason?: string }>({ available: true });
+  useEffect(() => {
+    let alive = true;
+    fetch('/api/image/status')
+      .then((r) => r.json())
+      .then((d) => { if (alive) setImageStatus({ available: !!d.available, reason: typeof d.reason === 'string' ? d.reason : undefined }); })
+      .catch(() => { /* keep the optimistic default */ });
+    return () => { alive = false; };
+  }, []);
   const sentCountRef = useRef(0);
   const recognitionRef = useRef<any>(null);
 
@@ -156,6 +166,7 @@ export default function Composer({ onSend, loading, onCancel, prefillValue, onCl
   }, [isRecording]);
 
   const handleImageGen = useCallback(() => {
+    if (!imageStatus.available) return;
     const current = value.trim();
     if (current) {
       setValue(`/imagine ${current}`);
@@ -167,7 +178,7 @@ export default function Composer({ onSend, loading, onCancel, prefillValue, onCl
       const newLen = current ? `/imagine ${current}`.length : '/imagine '.length;
       setTimeout(() => textareaRef.current?.setSelectionRange(newLen, newLen), 0);
     }
-  }, [value]);
+  }, [value, imageStatus.available]);
 
   const addFiles = useCallback(async (fileList: FileList) => {
     setAttachError(null);
@@ -292,8 +303,8 @@ export default function Composer({ onSend, loading, onCancel, prefillValue, onCl
             <button
               className="composer-action-btn"
               onClick={handleImageGen}
-              title="Generate image (experimental)"
-              disabled={loading}
+              title={imageStatus.available ? 'Generate image' : (imageStatus.reason || 'Image generation unavailable')}
+              disabled={loading || !imageStatus.available}
             >
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />

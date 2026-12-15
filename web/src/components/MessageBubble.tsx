@@ -3,6 +3,7 @@ import type { Attachment } from './Composer.js';
 import type { ActivityStepInfo } from '../App';
 import ActivityLog from './ActivityLog.js';
 import markdownit from 'markdown-it';
+import { renderImageFigure } from '../lib/image-render.js';
 import Prism from 'prismjs';
 import 'prismjs/components/prism-javascript';
 import 'prismjs/components/prism-typescript';
@@ -21,6 +22,21 @@ const md = markdownit({
   breaks: true,
   linkify: true,
 });
+
+// Generated images (markdown ![](...) with a data URL or a hosted URL) render
+// as a figure with a download link and a click-to-enlarge marker. markdown-it
+// has html: false, so model-provided raw HTML can never reach the DOM.
+const defaultImageRule = md.renderer.rules.image || ((tokens, idx, options, env, self) => self.renderToken(tokens, idx, options));
+md.renderer.rules.image = (tokens, idx, options, env, self) => {
+  const token = tokens[idx];
+  token.attrSet('loading', 'lazy');
+  token.attrSet('class', 'msg-image');
+  token.attrSet('data-enlarge', '1');
+  const src = token.attrGet('src') || '';
+  const alt = md.utils.escapeHtml(token.content || 'image');
+  const html = defaultImageRule(tokens, idx, options, env, self);
+  return renderImageFigure(html, src);
+};
 
 interface SourceLink {
   domain: string;
@@ -450,6 +466,15 @@ function AttachmentCard({ attachment }: { attachment: Attachment }) {
 }
 
 export default function MessageBubble({ kind, content, attachments, onCopy, sourceFiles, streaming, pipelineStage, className, sources, activitySteps }: MessageBubbleProps) {
+  // Hooks first: the component returns early for ghost content.
+  const [zoomImage, setZoomImage] = useState<string | null>(null);
+  const handleContentClick = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
+    const target = e.target as HTMLElement;
+    if (target && target.tagName === 'IMG' && target.getAttribute('data-enlarge') === '1') {
+      const src = (target as HTMLImageElement).src;
+      if (src) setZoomImage(src);
+    }
+  }, []);
   const contentStr = typeof content === 'string' ? content.trim() : '';
 
   // While waiting for stream tokens, display the thinking typing indicator
@@ -457,6 +482,11 @@ export default function MessageBubble({ kind, content, attachments, onCopy, sour
     if (kind === 'assistant') {
       return (
         <div className={`msg-row assistant${className ? ` ${className}` : ''}`} style={{ display: "flex", justifyContent: "flex-start", width: "100%", marginBottom: "24px" }}>
+        {zoomImage && (
+          <div className="msg-lightbox" role="dialog" aria-modal="true" onClick={() => setZoomImage(null)}>
+            <img src={zoomImage} alt="enlarged" />
+          </div>
+        )}
           <div className="assistant-inner">
             {activitySteps && activitySteps.length > 0 && (
               <ActivityLog steps={activitySteps} streaming />
@@ -490,6 +520,13 @@ export default function MessageBubble({ kind, content, attachments, onCopy, sour
   // state layer (App.tsx): covers bare "<" / ">", "<>" / "< >", HTML entities, and
   // Unicode angle brackets. Returning null means NO wrapper div (.msg-row,
   // .assistant-block, .assistant-bubble) is ever created for a ghost message.
+  if (streaming && isGhostContent(contentStr)) {
+    return (
+      <div className="msg-image-skeleton" role="status" aria-label="جارٍ إنشاء الرد">
+        <span /><span /><span />
+      </div>
+    );
+  }
   if (isGhostContent(contentStr)) {
     return null; // DESTROY THE COMPONENT ENTIRELY
   }
@@ -512,7 +549,7 @@ if (kind === 'assistant') {
               <div className="msg-attach-source">Using {sourceFiles}</div>
             )}
             <div className={`assistant-bubble ${rtl ? "arabic" : ""} ${streaming ? "streaming" : ""}`} style={{ display: "inline-block", maxWidth: "75%", background: "#1e1f20", backdropFilter: "blur(16px)", border: "1px solid #2d2f31", color: "#e3e3e3", padding: "12px 20px", borderRadius: "20px 20px 20px 4px" }}>
-              <div className="assistant-content" dir={rtl ? 'rtl' : 'auto'}>
+              <div className="assistant-content" dir={rtl ? 'rtl' : 'auto'} onClick={handleContentClick}>
                 {streaming && !safeContent ? (
                   <span className="msg-typing" role="status" aria-label="Thinking">
                     <span className="msg-typing-dot" />
