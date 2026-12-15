@@ -33,6 +33,13 @@ import type { Server } from 'node:http';
 let _serverRef: Server | null = null;
 
 export function getServerRef() { return _serverRef; }
+/**
+ * Listen host for the coding server. In production it defaults to loopback so
+ * the coding surface is never exposed by accident; only HYSA_HOST can widen it.
+ */
+export function resolveListenHost(host?: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
+  return host || env.HYSA_HOST || (env.NODE_ENV === 'production' ? '127.0.0.1' : undefined);
+}
 
 // ── Rate limiters ────────────────────────────────────────────────
 const generalLimiter = new RateLimiter({ windowMs: 60_000, maxRequests: 60 });
@@ -673,7 +680,7 @@ export async function startWebServer(port = 8787, host?: string): Promise<void> 
   });
 
   return new Promise<void>((resolveStart, reject) => {
-    const listenHost = host || process.env.HYSA_HOST || (process.env.NODE_ENV === 'production' ? '127.0.0.1' : undefined);
+    const listenHost = resolveListenHost(host);
     const server = listenHost
       ? app.listen(port, listenHost, () => {
           console.log(`\n  [HYSA Web] Frontend served on http://${listenHost}:${port}`);
