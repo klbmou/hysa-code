@@ -2,9 +2,17 @@ import type { Response } from 'express';
 import { loadConfig, PROVIDER_DEFAULTS } from '../../config/keys.js';
 import type { HysaConfig } from '../../config/keys.js';
 import { getPersona } from '../../personas/registry.js';
-import type { Persona } from '../../personas/types.js';
-import { sanitizeReply, friendlyErrorMessage, categorizePersonaFailure } from '../../personas/guard.js';
+import type { Persona, PersonaErrorCode } from '../../personas/types.js';
+import {
+  sanitizeReply,
+  friendlyErrorMessage,
+  categorizePersonaFailure,
+  detectLeaks,
+  stripStockOpeners,
+  DEFAULT_STOCK_OPENERS,
+} from '../../personas/guard.js';
 import { createClient } from '../../ai/client.js';
+import type { AIClient } from '../../ai/types.js';
 import type { Message, StreamEvent } from '../../ai/types.js';
 import { detectSecrets } from '../../utils/secrets.js';
 import { randomUUID } from 'node:crypto';
@@ -116,13 +124,122 @@ function sse(res: Response, event: string, data: unknown): void {
  * Streaming Nagham turn. Never streams a partial raw error: leaks are dropped
  * and errors become a safe `event: error`.
  */
+/**
+ * Streaming sanitizer for Nagham.
+ *
+ * - never trims or strips per token: leading spaces and whitespace-only tokens
+ *   are preserved once the stream is open;
+ * - buffers the first ~40 chars once, strips stock openers from that prefix and
+ *   only then starts emitting;
+ * - never emits the EMPTY_REPLY text mid-stream;
+ * - runs leak detection on the accumulated text (rolling window), not per
+ *   token, so a partial token cannot be mistaken for a leak (or vice versa).
+ */
+export const STREAM_OPENER_BUFFER = 40;
+export const STREAM_LEAK_WINDOW = 2000;
+
+export interface NaghamStreamSanitizer {
+  push(token: string): { emit?: string; stop?: boolean };
+  finish(): { emit?: string };
+  readonly text: string;
+  readonly stopped: boolean;
+}
+
+export function createNaghamStreamSanitizer(options: {
+  openers?: string[];
+  windowChars?: number;
+} = {}): NaghamStreamSanitizer {
+  const openers = options.openers ?? DEFAULT_STOCK_OPENERS;
+  const windowChars = options.windowChars ?? STREAM_LEAK_WINDOW;
+  let accumulated = '';
+  let pending = '';
+  let opened = false;
+  let stopped = false;
+
+  const checkLeak = (): boolean => {
+    const window = accumulated.slice(-windowChars);
+    return detectLeaks(window).length > 0;
+  };
+
+  return {
+    push(token: string) {
+      if (stopped) return {};
+      accumulated += token;
+      if (!opened) {
+        pending += token;
+        if (pending.length < STREAM_OPENER_BUFFER) return {};
+        opened = true;
+        const stripped = stripStockOpeners(pending, openers);
+        pending = '';
+        if (checkLeak()) {
+          stopped = true;
+          return { stop: true };
+        }
+        return stripped ? { emit: stripped } : {};
+      }
+      if (checkLeak()) {
+        stopped = true;
+        return { stop: true };
+      }
+      return { emit: token };
+    },
+    finish() {
+      if (stopped || opened) return {};
+      opened = true;
+      const stripped = stripStockOpeners(pending, openers);
+      pending = '';
+      return stripped ? { emit: stripped } : {};
+    },
+    get text() {
+      return accumulated;
+    },
+    get stopped() {
+      return stopped;
+    },
+  };
+}
+
+/**
+ * Abort lifecycle for one Nagham turn: aborts on the external signal (client
+ * disconnect) or on the timeout, whichever comes first.
+ */
+export function createAbortLifecycle(external: AbortSignal | undefined, timeoutMs: number): { signal: AbortSignal; abort: () => void; dispose: () => void } {
+  const controller = new AbortController();
+  const onAbort = () => controller.abort();
+  if (external) {
+    if (external.aborted) controller.abort();
+    else external.addEventListener('abort', onAbort, { once: true });
+  }
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  timer.unref?.();
+  return {
+    signal: controller.signal,
+    abort: () => controller.abort(),
+    dispose: () => {
+      clearTimeout(timer);
+      external?.removeEventListener('abort', onAbort);
+    },
+  };
+}
+
+/**
+ * Streaming Nagham turn. Never streams a partial raw error: leaks stop the
+ * stream with a safe `event: error`; the upstream is aborted on client
+ * disconnect or timeout; the concurrency slot is released only after the
+ * upstream settled.
+ */
 export async function streamNaghamReply(
   body: NaghamRequestBody,
   res: Response,
   persona: Persona = getPersona('nagham'),
   release: () => void = () => {},
+  signal?: AbortSignal,
+  clientFactory: (config: HysaConfig, signal?: AbortSignal) => AIClient = createClient,
 ): Promise<void> {
   const requestId = randomUUID().slice(0, 8);
+  const lifecycle = createAbortLifecycle(signal, persona.rateLimits.requestTimeoutMs);
+  const controller = { signal: lifecycle.signal };
+
   try {
     const messages = buildNaghamMessages(body);
     if (!messages) {
@@ -131,40 +248,73 @@ export async function streamNaghamReply(
     }
 
     const config = await resolveNaghamConfig();
-    const client = createClient(config);
+    const client = clientFactory(config, controller.signal);
     const systemPrompt = persona.buildSystemPrompt({ userName: body.userName });
 
-    const run = async () => {
-      if (!client.sendMessageStream) {
-        const response = await client.sendMessage(messages, systemPrompt);
-        const sanitized = sanitizeReply(response.message, { language: 'arabic', requestId });
-        sse(res, 'token', { text: sanitized.text });
-        sse(res, 'done', { requestId });
-        return;
-      }
-      await client.sendMessageStream(messages, systemPrompt, (event: StreamEvent) => {
+    if (!client.sendMessageStream) {
+      const response = await client.sendMessage(messages, systemPrompt, controller.signal);
+      const sanitized = sanitizeReply(response.message, { language: 'arabic', requestId });
+      sse(res, 'token', { text: sanitized.text });
+      sse(res, 'done', { requestId });
+      return;
+    }
+
+    const sanitizer = createNaghamStreamSanitizer();
+    let emittedAny = false;
+    let streamError: PersonaErrorCode | null = null;
+
+    const emit = (text: string) => {
+      if (!text) return;
+      emittedAny = true;
+      sse(res, 'token', { text });
+    };
+
+    await client.sendMessageStream(
+      messages,
+      systemPrompt,
+      (event: StreamEvent) => {
         if (event.type === 'token') {
-          const sanitized = sanitizeReply(event.text, { language: 'arabic', requestId });
-          if (!sanitized.leaked) sse(res, 'token', { text: sanitized.text });
+          if (controller.signal.aborted) return;
+          const step = sanitizer.push(event.text);
+          if (step.stop) {
+            streamError = 'NAGHAM_INTERNAL';
+            lifecycle.abort();
+            return;
+          }
+          if (step.emit) emit(step.emit);
           return;
         }
         if (event.type === 'error') {
-          const code = categorizePersonaFailure(event.message);
-          sse(res, 'error', { error: code, message: friendlyErrorMessage(code, 'arabic', requestId), requestId });
+          streamError = categorizePersonaFailure(event.message);
           return;
         }
         if (event.type === 'done') {
-          sse(res, 'done', { requestId });
+          const tail = sanitizer.finish();
+          if (tail.emit) emit(tail.emit);
         }
-      });
-    };
+      },
+      controller.signal,
+    );
 
-    await withNaghamTimeout(run(), persona.rateLimits.requestTimeoutMs);
+    if (streamError) {
+      sse(res, 'error', { error: streamError, message: friendlyErrorMessage(streamError, 'arabic', requestId), requestId });
+      return;
+    }
+    if (controller.signal.aborted) {
+      sse(res, 'error', { error: 'NAGHAM_TIMEOUT', message: friendlyErrorMessage('NAGHAM_TIMEOUT', 'arabic', requestId), requestId });
+      return;
+    }
+    if (!emittedAny) {
+      // Only at the end - never mid-stream.
+      sse(res, 'token', { text: friendlyErrorMessage('NAGHAM_EMPTY_REPLY', 'arabic', requestId) });
+    }
+    sse(res, 'done', { requestId });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    const code = categorizePersonaFailure(message);
+    const code = controller.signal.aborted ? 'NAGHAM_TIMEOUT' : categorizePersonaFailure(message);
     sse(res, 'error', { error: code, message: friendlyErrorMessage(code, 'arabic', requestId), requestId });
   } finally {
+    lifecycle.dispose();
     release();
   }
 }

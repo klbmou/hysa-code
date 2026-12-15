@@ -30,6 +30,29 @@ export class RateLimiter {
     return { allowed: true, retryAfter: 0 };
   }
 
+  /** Non-mutating check: is the key currently over its limit? */
+  isLimited(key: string): { limited: boolean; retryAfter: number } {
+    const now = this.now();
+    const entry = this.buckets.get(key);
+    if (!entry || now >= entry.resetAt) return { limited: false, retryAfter: 0 };
+    if (entry.count >= this.config.maxRequests) {
+      return { limited: true, retryAfter: Math.ceil((entry.resetAt - now) / 1000) };
+    }
+    return { limited: false, retryAfter: 0 };
+  }
+
+  /** Record one event against the key without enforcing the limit. */
+  record(key: string): number {
+    const now = this.now();
+    const entry = this.buckets.get(key);
+    if (!entry || now >= entry.resetAt) {
+      this.buckets.set(key, { count: 1, resetAt: now + this.config.windowMs });
+      return 1;
+    }
+    entry.count++;
+    return entry.count;
+  }
+
   clear(): void {
     this.buckets.clear();
   }
