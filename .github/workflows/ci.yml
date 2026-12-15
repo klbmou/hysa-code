@@ -22,3 +22,21 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: npm test
+
+  web-dist-freshness:
+    # The committed web/dist/index.html is served by some deploy paths, so it
+    # must match what the web build produces. Linux only: line endings are LF.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+        working-directory: web
+      - run: npm run build
+        working-directory: web
+      - name: web/dist/index.html must be committed fresh
+        run: git diff --exit-code -- web/dist/index.html

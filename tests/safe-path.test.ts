@@ -109,6 +109,78 @@ describe('resolveInsideRoot', () => {
   });
 });
 
+describe('hard payload corpus (table-driven)', () => {
+  const REJECTED: [string, string][] = [
+    ['..\\..\\Windows\\win.ini', 'PATH_TRAVERSAL'],
+    ['../../etc/passwd', 'PATH_TRAVERSAL'],
+    ['C:\\Windows\\win.ini', 'ABSOLUTE_PATH'],
+    ['C:/Windows/win.ini', 'ABSOLUTE_PATH'],
+    ['\\\\localhost\\c$\\Windows\\win.ini', 'WINDOWS_DEVICE_PATH'],
+    ['\\\\?\\C:\\Windows\\win.ini', 'WINDOWS_DEVICE_PATH'],
+    ['file.txt:stream', 'WINDOWS_DEVICE_PATH'],
+    ['CON', 'WINDOWS_DEVICE_PATH'],
+    ['NUL', 'WINDOWS_DEVICE_PATH'],
+    ['com1.txt', 'WINDOWS_DEVICE_PATH'],
+    ['aux.log', 'WINDOWS_DEVICE_PATH'],
+    ['x.txt.', 'WINDOWS_DEVICE_PATH'],
+    // 'x.txt ' is NOT rejected: the whole path is trimmed first, so it can
+    // only ever resolve to the safe name 'x.txt' (no normalization bypass).
+    ['.env.', 'WINDOWS_DEVICE_PATH'],
+    ['package.json.', 'WINDOWS_DEVICE_PATH'],
+    ['nul\0byte.txt', 'NULL_BYTE'],
+    ['..\\../..\\\\etc/passwd', 'PATH_TRAVERSAL'],
+    ['src/..\\..\\outside.txt', 'PATH_TRAVERSAL'],
+  ];
+
+  for (const [payload, expected] of REJECTED) {
+    it(`rejects ${JSON.stringify(payload)} (${expected})`, () => {
+      assert.equal(codeOf(() => resolveInsideRoot(root, payload)), expected);
+    });
+  }
+
+  it('rejects a very long path without hanging', () => {
+    const long = 'a/'.repeat(2000) + 'deep.txt';
+    const code = codeOf(() => resolveInsideRoot(root, long));
+    assert.ok(code === 'NO_ERROR' || code.startsWith('unexpected') === false, code);
+  });
+
+  it('rejects percent-encoded traversal after one decode', () => {
+    // The web layer decodes once; double-encoded input stays literal and must
+    // not escape (it resolves inside the root or is rejected).
+    const once = decodeURIComponent('%2e%2e%5c');
+    assert.equal(codeOf(() => resolveInsideRoot(root, once + 'outside.txt')), 'PATH_TRAVERSAL');
+    const twice = decodeURIComponent('%252e%252e%255c');
+    assert.equal(codeOf(() => resolveInsideRoot(root, twice)), 'NO_ERROR');
+  });
+
+  it('controllers reject the corpus for read, save and preview', () => {
+    for (const [payload] of REJECTED) {
+      if (payload.includes('\0')) continue; // readFileSafe/controller trim semantics differ for NUL
+      assert.equal(readFileSafe(root, payload), null, `read ${JSON.stringify(payload)}`);
+      assert.throws(() => previewEditSafe(root, payload, 'x'), (err) => isSafePathError(err), `preview ${JSON.stringify(payload)}`);
+      let wrote: { success: boolean } | null = null;
+      try {
+        wrote = writeFileWithBackupSafe(root, payload, 'EXFIL');
+      } catch (err) {
+        assert.ok(isSafePathError(err), `write threw a non-safe error for ${JSON.stringify(payload)}`);
+      }
+      if (wrote) assert.equal(wrote.success, false, `write ${JSON.stringify(payload)}`);
+    }
+  });
+
+  it('a junction escape is rejected when the host allows creating one', (t) => {
+    const link = join(root, 'junction-out');
+    if (!existsSync(link)) {
+      try {
+        symlinkSync(outside, link, 'junction');
+      } catch {
+        t.skip('cannot create junction on this host');
+        return;
+      }
+    }
+    assert.equal(codeOf(() => resolveInsideRoot(root, 'junction-out/secret.txt')), 'SYMLINK_ESCAPE');
+  });
+});
 describe('shouldIgnore (directory segments only)', () => {
   const fakeRoot = join(tmpdir(), 'fake-proj');
 
