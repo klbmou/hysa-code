@@ -39,4 +39,6 @@ jobs:
       - run: npm run build
         working-directory: web
       - name: web/dist/index.html must be committed fresh
-        run: git diff --exit-code -- web/dist/index.html
+        # Content freshness only: the committed artifact may carry CRLF from a
+        # Windows checkout while the Linux build emits LF.
+        run: git diff --ignore-cr-at-eol --exit-code -- web/dist/index.html
