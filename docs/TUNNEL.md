@@ -23,11 +23,15 @@ node .\node_modules\tsx\dist\cli.mjs src\web\tunnel-start.ts
 Environment:
 
 ```powershell
-$env:HYSA_NAGHAM_API_KEYS = "key-one,key-two"   # per-client keys, header only
+$env:HYSA_NAGHAM_API_KEYS = "key-one,key-two"   # per-client keys, header only (scripts/gen-key.mjs)
 $env:HYSA_ALLOWED_ORIGINS = "https://nagham.example.com"
+$env:HYSA_ALLOWED_HOSTS = "nagham.example.com"  # or set HYSA_PUBLIC_URL
 $env:HYSA_PUBLIC_PORT = "8788"
-$env:PORT = "10000"
+$env:PORT = "8787"
 ```
+
+In tunnel mode (`NODE_ENV=production` or `HYSA_PUBLIC_URL` set) the public
+server refuses to start without `HYSA_NAGHAM_API_KEYS`. See `docs/ENV.md`.
 
 ## Public surface guarantees
 
@@ -109,24 +113,20 @@ Point it at 8788 only, exactly like the Cloudflare ingress.
 
 ## Process management (PM2)
 
-`ecosystem.config.json` can run both processes. Example entry to add:
+`ecosystem.config.json` runs both processes:
 
-```json
-{
-  "name": "hysa-tunnel",
-  "script": "node",
-  "args": "./node_modules/tsx/dist/cli.mjs src/web/tunnel-start.ts",
-  "env": { "PORT": 10000, "HYSA_PUBLIC_PORT": 8788, "NODE_ENV": "production" },
-  "max_restarts": 10,
-  "restart_delay": 3000
-}
-```
+- `hysa-coding` -> `dist/web/coding-start.js` (127.0.0.1:8787)
+- `hysa-public` -> `dist/web/public-start.js` (127.0.0.1:8788)
 
 ```powershell
+npm run build
 pm2 start ecosystem.config.json
 pm2 save
 pm2-startup install   # auto-start on boot
+pm2 install pm2-logrotate
 ```
+
+Keys are read from the environment, never stored in the PM2 file.
 
 ## Windows uptime
 
@@ -152,3 +152,33 @@ non-JSON responses as offline, not as a persona error.
 
 `.gitignore` excludes `cert.pem`, `*.cloudflared`, tunnel credential JSON,
 `.env*` and tokens. Never commit cloudflared credentials or API keys.
+
+## External verification (run from mobile data / another network)
+
+Set the key first (`$env:HYSA_NAGHAM_API_KEYS = "<key>"`), then:
+
+```powershell
+npm run smoke:security -- https://nagham.example.com
+```
+
+Or with curl.exe manually (replace HOST and KEY):
+
+```powershell
+$H = "https://nagham.example.com"
+$K = "<key>"
+
+# health is minimal, coding routes do not exist
+curl.exe -s "$H/api/health"
+curl.exe -s -o NUL -w "%{http_code}`n" "$H/api/run"
+curl.exe -s -o NUL -w "%{http_code}`n" "$H/api/file?path=package.json"
+curl.exe -s -o NUL -w "%{http_code}`n" "$H/api/config"
+
+# Nagham auth
+curl.exe -s -o NUL -w "%{http_code}`n" -X POST "$H/api/nagham/chat" -H "Content-Type: application/json" -d "{\"message\":\"hi\"}"
+curl.exe -s -o NUL -w "%{http_code}`n" -X POST "$H/api/nagham/chat" -H "Content-Type: application/json" -H "x-api-key: wrong" -d "{\"message\":\"hi\"}"
+curl.exe -s -o NUL -w "%{http_code}`n" -X POST "$H/api/nagham/chat?api_key=$K" -H "Content-Type: application/json" -d "{\"message\":\"hi\"}"
+curl.exe -s -X POST "$H/api/nagham/chat" -H "Content-Type: application/json" -H "x-api-key: $K" -d "{\"message\":\"marhaba\"}"
+```
+
+Expected: health `{"status":"ok"}`, the coding routes `404`, no/wrong/query
+keys `401`, the keyed call a friendly Arabic `200` reply.

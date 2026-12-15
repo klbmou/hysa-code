@@ -1,21 +1,46 @@
 {
-  "apps": [{
-    "name": "hysa-prod",
-    "script": "dist/web/prod-cluster.js",
-    "instances": 1,
-    "exec_mode": "fork",
-    "env": {
-      "NODE_ENV": "production",
-      "PORT": 10000
+  "apps": [
+    {
+      "name": "hysa-coding",
+      "script": "dist/web/coding-start.js",
+      "instances": 1,
+      "exec_mode": "fork",
+      "env": {
+        "NODE_ENV": "production",
+        "PORT": 8787,
+        "HYSA_BIND_HOST": "127.0.0.1"
+      },
+      "autorestart": true,
+      "error_file": "logs/hysa-coding-error.log",
+      "out_file": "logs/hysa-coding-out.log",
+      "merge_logs": true,
+      "max_restarts": 10,
+      "restart_delay": 3000,
+      "max_memory_restart": "512M",
+      "min_uptime": "10000",
+      "listen_timeout": 15000,
+      "kill_timeout": 10000
     },
-    "error_file": "logs/hysa-error.log",
-    "out_file": "logs/hysa-out.log",
-    "merge_logs": true,
-    "max_restarts": 10,
-    "restart_delay": 3000,
-    "max_memory_restart": "512M",
-    "min_uptime": "10000",
-    "listen_timeout": 15000,
-    "kill_timeout": 10000
-  }]
+    {
+      "name": "hysa-public",
+      "script": "dist/web/public-start.js",
+      "instances": 1,
+      "exec_mode": "fork",
+      "env": {
+        "NODE_ENV": "production",
+        "HYSA_PUBLIC_PORT": 8788,
+        "HYSA_PUBLIC_HOST": "127.0.0.1"
+      },
+      "autorestart": true,
+      "error_file": "logs/hysa-public-error.log",
+      "out_file": "logs/hysa-public-out.log",
+      "merge_logs": true,
+      "max_restarts": 10,
+      "restart_delay": 3000,
+      "max_memory_restart": "256M",
+      "min_uptime": "10000",
+      "listen_timeout": 15000,
+      "kill_timeout": 10000
+    }
+  ]
 }
