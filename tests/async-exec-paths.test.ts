@@ -36,11 +36,15 @@ describe('async process execution', () => {
       const started = Date.now();
       const health = await fetchJson(`http://127.0.0.1:${port}/api/health`);
       const elapsed = Date.now() - started;
-      assert.equal(health.status, 200);
-      assert.ok(elapsed < 200, `health took ${elapsed}ms while a 5s command ran`);
-
       const result = await slow;
+      const commandDuration = Date.now() - started;
+      assert.equal(health.status, 200);
       assert.equal(result.timedOut, false);
+      // The event loop must not be blocked by the child process: a synchronous
+      // exec would make health wait for the whole command (~5s). The absolute
+      // bound is generous because the full suite runs many files in parallel.
+      assert.ok(elapsed < 2000, `health took ${elapsed}ms while a 5s command ran`);
+      assert.ok(elapsed < commandDuration / 2, `health (${elapsed}ms) must be much faster than the command (${commandDuration}ms)`);
     } finally {
       await new Promise<void>((r) => server.close(() => r()));
     }
