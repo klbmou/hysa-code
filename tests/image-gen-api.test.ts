@@ -29,7 +29,7 @@ describe('generateImage routed provider flow', () => {
       NINEROUTER_URL: 'https://9router.example.com/v1',
       NINEROUTER_API_KEY: 'nr-test-key',
       NINEROUTER_MODEL: 'gpt-image-1',
-      HYSA_IMAGE_MODEL: undefined,
+      HYSA_IMAGE_MODEL: 'test-image-model',
       HYSA_OPENAI_ROUTER_BASE_URL: undefined,
       HYSA_OPENAI_ROUTER_API_KEY: undefined,
       HYSA_OPENAI_ROUTER_MODEL: undefined,
@@ -61,14 +61,14 @@ describe('generateImage routed provider flow', () => {
     assert.equal(captured!.init.method, 'POST');
     assert.equal(captured!.init.headers?.['Authorization'], 'Bearer nr-test-key');
     const body = captured!.init.body as any;
-    assert.equal(body.model, 'auto');
+    assert.equal(body.model, 'test-image-model');
     assert.equal(body.prompt, 'a red dragon');
     assert.equal(body.n, 1);
     assert.equal(body.size, '1024x1024');
     assert.equal(result.imageDataUrl, 'data:image/png;base64,aGVsbG8gd29ybGQ=');
     assert.equal(result.imageUrl, result.imageDataUrl);
     assert.equal(result.provider, '9Router');
-    assert.equal(result.model, 'auto');
+    assert.equal(result.model, 'test-image-model');
   });
 
   it('uses HYSA_IMAGE_MODEL override when present', async () => {
@@ -83,10 +83,14 @@ describe('generateImage routed provider flow', () => {
   });
 
   it('NEVER sends the active chat text model (NINEROUTER_MODEL) to the image endpoint', async () => {
-    // Simulate the exact production bug: NINEROUTER_MODEL is a chat text model.
+    // Simulate the exact production bug: NINEROUTER_MODEL is a chat text model
+    // and no dedicated image model is configured.
     setEnv({ NINEROUTER_MODEL: 'oc/deepseek-v4-flash-free', HYSA_IMAGE_MODEL: undefined });
     let capturedBody: any = null;
     globalThis.fetch = async (input: any, init?: any) => {
+      if (String(input).includes('/models/image')) {
+        return makeJsonResponse(200, { data: [{ id: 'discovered-img-model' }] });
+      }
       capturedBody = JSON.parse(String(init?.body));
       return makeJsonResponse(200, { data: [{ b64_json: 'aGVsbG8=' }] });
     };
@@ -95,7 +99,7 @@ describe('generateImage routed provider flow', () => {
 
     assert.ok(capturedBody, 'expected a body');
     assert.notEqual(capturedBody.model, 'oc/deepseek-v4-flash-free');
-    assert.equal(capturedBody.model, 'auto');
+    assert.equal(capturedBody.model, 'discovered-img-model');
     assert.ok(!/deepseek/i.test(capturedBody.model), 'text chat model must never reach the image endpoint');
   });
 
@@ -207,6 +211,9 @@ describe('generateImage routed provider flow', () => {
       throw new Error('network should not be called');
     };
     const result = await generateImage('   ');
-    assert.deepEqual(result, { error: 'Missing image prompt', durationMs: 0 });
+    assert.equal(result.code, 'IMAGE_BAD_PAYLOAD');
+    assert.ok(result.error);
+    assert.equal(result.imageUrl, undefined);
+    assert.equal(result.durationMs, 0);
   });
 });
