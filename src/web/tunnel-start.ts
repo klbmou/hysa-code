@@ -1,5 +1,5 @@
 import { startWebServer } from './server.js';
-import { startPublicServer } from './public-server.js';
+import { startPublicServer, assertPublicStartupConfig } from './public-server.js';
 import { startServerWithWatchdog } from '../core/server-watchdog.js';
 
 const CODING_PORT = parseInt(process.env.PORT || '10000', 10);
@@ -10,6 +10,8 @@ const MAX_RESTARTS = parseInt(process.env.HYSA_WATCHDOG_MAX_RESTARTS || '10', 10
 
 async function main() {
   try {
+    // Fail closed before binding anything when the tunnel mode lacks keys.
+    assertPublicStartupConfig();
     // Both surfaces are supervised: a crash restarts both in <2s.
     await startServerWithWatchdog(
       async () => {

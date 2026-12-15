@@ -469,7 +469,7 @@ describe('D. process hang / timeout / tree-kill', () => {
       { shell: 'cmd', timeoutMs: 5000 },
     );
     assert.equal(r.timedOut, true);
-    const pidMatch = r.stdout.match(/\b(\d{4,6})\b/);
+    const pidMatch = r.stdout.match(/^\s*(\d+)\s*$/m);
     assert.ok(pidMatch, `expected a node PID in stdout: ${r.stdout}`);
     const pid = parseInt(pidMatch[1], 10);
     let alive = true;

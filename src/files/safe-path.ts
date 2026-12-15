@@ -40,6 +40,18 @@ function hasWindowsReservedSegment(raw: string): boolean {
     .some((segment) => segment.length > 0 && WINDOWS_RESERVED_SEGMENT.test(segment));
 }
 
+/**
+ * Windows silently strips trailing dots and spaces from each path segment, so
+ * `.env.` would open `.env` (bypassing the ignore list) and `package.json.`
+ * would open `package.json`. Reject such segments on every platform.
+ */
+function hasWindowsNormalizedSegment(raw: string): boolean {
+  return raw
+    .split(/[\\/]/)
+    .filter((segment) => segment.length > 0 && segment !== '.' && segment !== '..')
+    .some((segment) => /[ .]$/.test(segment));
+}
+
 function realpathNearestExisting(target: string): string {
   let current = target;
   for (;;) {
@@ -92,6 +104,9 @@ export function resolveInsideRoot(root: string, userPath: string): string {
   }
   if (hasWindowsReservedSegment(raw)) {
     throw new SafePathError('WINDOWS_DEVICE_PATH', 'Windows reserved device names are not allowed');
+  }
+  if (hasWindowsNormalizedSegment(raw)) {
+    throw new SafePathError('WINDOWS_DEVICE_PATH', 'Path segments with trailing dots or spaces are not allowed');
   }
 
   // Backslash is a separator on Windows but a plain character on POSIX, so
