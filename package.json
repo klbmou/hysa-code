@@ -74,6 +74,7 @@
     "eval:iq:json": "node ./node_modules/tsx/dist/cli.mjs scripts/eval-hysa-iq.ts --json",
     "smoke:env-protection": "powershell -ExecutionPolicy Bypass -File scripts\\smoke-env-protection.ps1",
     "smoke:security": "powershell -ExecutionPolicy Bypass -File scripts\\security-smoke.ps1",
+    "diag:images": "node scripts/diag-images.mjs",
     "prepublishOnly": "npm run build && npm run build:web && npm run check",
     "version": "node -e \"const fs=require('fs');const p=JSON.parse(fs.readFileSync('package.json'));p.version=process.env.npm_package_version;fs.writeFileSync('package.json',JSON.stringify(p,null,2)+'\\n')\"",
     "smoke:agent-delegation": "powershell -ExecutionPolicy Bypass -File scripts\\smoke-agent-delegation.ps1",
