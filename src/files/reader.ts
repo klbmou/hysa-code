@@ -1,5 +1,5 @@
 import { readFileSync, existsSync, realpathSync } from 'node:fs';
-import { relative, resolve, normalize } from 'node:path';
+import { relative, resolve, normalize, dirname, basename, join } from 'node:path';
 import { resolveInsideRoot } from './safe-path.js';
 
 export function isPathTraversal(filePath: string, projectRoot: string): boolean {
@@ -181,17 +181,30 @@ export function shouldIgnore(filePath: string, rootDir: string): boolean {
  * The root is resolved the same way so relative() stays meaningful.
  */
 export function shouldIgnoreRealPath(filePath: string, rootDir: string): boolean {
-  let realFile = filePath;
-  let realRoot = rootDir;
+  // Resolve BOTH through the same real path base. The root may contain 8.3
+  // short names (e.g. RUNNER~1 on CI) and the file may not exist yet, so we
+  // resolve the nearest existing ancestor and re-append the missing suffix.
+  let realRoot = resolve(rootDir);
   try {
-    realFile = realpathSync.native(filePath);
+    realRoot = realpathSync.native(realRoot);
   } catch {
-    realFile = resolve(filePath);
+    // keep the resolved path
   }
+
+  let existing = resolve(filePath);
+  const suffix: string[] = [];
+  while (!existsSync(existing)) {
+    const parent = dirname(existing);
+    if (parent === existing) break;
+    suffix.unshift(basename(existing));
+    existing = parent;
+  }
+  let realExisting = existing;
   try {
-    realRoot = realpathSync.native(rootDir);
+    realExisting = realpathSync.native(existing);
   } catch {
-    realRoot = resolve(rootDir);
+    // keep the resolved path
   }
+  const realFile = join(realExisting, ...suffix);
   return shouldIgnore(realFile, realRoot);
 }

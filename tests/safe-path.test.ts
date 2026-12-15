@@ -268,3 +268,27 @@ describe('case-insensitive ignore rules and 8.3 short names', () => {
     assert.equal(codeOf(() => resolveInsideRoot(root, 'docs~/notes.txt')), 'NO_ERROR');
   });
 });
+
+describe('shouldIgnoreRealPath resolves both sides consistently', () => {
+  it('honors ignore rules when the root is reached through a junction', (t) => {
+    const base = mkdtempSync(join(tmpdir(), 'hysa-realroot-'));
+    try {
+      const realRoot = join(base, 'real');
+      mkdirSync(realRoot, { recursive: true });
+      const linkRoot = join(base, 'short-ish-root');
+      try {
+        symlinkSync(realRoot, linkRoot, 'junction');
+      } catch {
+        t.skip('cannot create junction on this host');
+        return;
+      }
+      // The file does not exist yet, and the root is a link: the real-path
+      // check must still recognize .env / node_modules.
+      assert.equal(shouldIgnoreRealPath(join(linkRoot, '.env'), linkRoot), true);
+      assert.equal(shouldIgnoreRealPath(join(linkRoot, 'node_modules', 'x.js'), linkRoot), true);
+      assert.equal(shouldIgnoreRealPath(join(linkRoot, 'src', 'app.ts'), linkRoot), false);
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+});
