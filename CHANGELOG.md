@@ -1,5 +1,36 @@
 # Changelog
 
+## v2.0.4 (Image pipeline)
+
+Image generation now runs through 9Router only, and the web UI can show the result.
+
+### Changed
+- /api/image/generate uses generateImage() from src/ai/image-gen.ts (9Router only);
+  the Pollinations image code (handleImageGen/handleImageProxy, /api/image/proxy) is removed.
+- 9Router base URL is normalized to exactly one /v1 before /images/generations.
+- Image model: HYSA_IMAGE_MODEL, else the first model from /v1/models/image (cached).
+  Never 'auto', never a chat text model.
+- A leading /imagine <prompt> in chat (stream and non-stream) is answered by the
+  image pipeline; the system prompt no longer advertises a nonexistent generate_image tool.
+- Generated images render inline (zoom, download, RTL-safe) and the composer
+  disables the image action when /api/image/status reports unavailable.
+
+### Added
+- GET /api/image/status -> { available, reason, model }; one image at a time.
+- Stable image error codes with friendly Arabic messages (IMAGE_NO_PROVIDER,
+  IMAGE_AUTH, IMAGE_RATE_LIMITED, IMAGE_TIMEOUT, IMAGE_UPSTREAM, ...).
+- docs/IMAGES.md and scripts/diag-images.mjs (npm run diag:images).
+
+### Fixed
+- The image endpoint was posted without /v1 (404); models were never resolved;
+  no UI could display a generated image.
+
+### Known
+- On the owner's machine 9Router exposes 17 image models but returns 401 for
+  image requests (no image provider key), so the app shows the graceful
+  unavailable message until a key/provider is configured in 9Router.
+
+
 ## v2.0.3 (Review fixes)
 
 Security and correctness fixes for the Nagham surface, the command classifier
