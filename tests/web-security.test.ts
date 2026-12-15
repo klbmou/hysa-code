@@ -489,7 +489,9 @@ describe('getClientIP', () => {
     process.env.HYSA_TRUST_PROXY = 'true';
     try {
       const req = { headers: { 'x-forwarded-for': '203.0.113.1, 198.51.100.2' }, ip: '10.0.0.1', socket: { remoteAddress: '::1' } } as any;
-      assert.equal(getClientIP(req), '203.0.113.1');
+      // The rightmost hop is the one the trusted proxy appended; the leftmost
+      // is client-controlled and must never be used.
+      assert.equal(getClientIP(req), '198.51.100.2');
     } finally {
       if (orig === undefined) delete process.env.HYSA_TRUST_PROXY;
       else process.env.HYSA_TRUST_PROXY = orig;
@@ -673,3 +675,22 @@ describe('Public access guard', () => {
 
 });
 
+
+describe('getClientIP never trusts the leftmost X-Forwarded-For hop', () => {
+  it('uses the rightmost hop when HYSA_TRUST_PROXY is set', () => {
+    const orig = process.env.HYSA_TRUST_PROXY;
+    process.env.HYSA_TRUST_PROXY = 'true';
+    try {
+      const req = { headers: { 'x-forwarded-for': '6.6.6.6, 203.0.113.1' }, socket: { remoteAddress: '127.0.0.1' } } as any;
+      assert.equal(getClientIP(req), '203.0.113.1');
+    } finally {
+      if (orig === undefined) delete process.env.HYSA_TRUST_PROXY;
+      else process.env.HYSA_TRUST_PROXY = orig;
+    }
+  });
+
+  it('prefers CF-Connecting-IP from a loopback peer over X-Forwarded-For', () => {
+    const req = { headers: { 'cf-connecting-ip': '203.0.113.9', 'x-forwarded-for': '6.6.6.6' }, socket: { remoteAddress: '127.0.0.1' } } as any;
+    assert.equal(getClientIP(req), '203.0.113.9');
+  });
+});

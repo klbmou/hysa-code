@@ -8,7 +8,7 @@
       "env": {
         "NODE_ENV": "production",
         "PORT": 8787,
-        "HYSA_BIND_HOST": "127.0.0.1"
+        "HYSA_HOST": "127.0.0.1"
       },
       "autorestart": true,
       "error_file": "logs/hysa-coding-error.log",

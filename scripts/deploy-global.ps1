@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
   One-click global deploy for HYSA production server.
 
@@ -17,7 +17,7 @@
   .\scripts\deploy-global.ps1
 
 .EXAMPLE
-  HYSA_PUBLIC_URL=https://my-hysa.example.com HYSA_PUBLIC_API_KEY=secret123 .\scripts\deploy-global.ps1
+  HYSA_PUBLIC_URL=https://my-hysa.example.com HYSA_PUBLIC_API_KEY=<32+ char key> .\scripts\deploy-global.ps1
 #>
 
 param(
@@ -126,7 +126,7 @@ $summary = @"
   Network URL:    http://$($networkIP):$($port)
   Production:     YES (NODE_ENV=production)
   Public URL:     $($env:HYSA_PUBLIC_URL)
-  API Key:        $($env:HYSA_PUBLIC_API_KEY)
+  API Key:        $(if ($env:HYSA_PUBLIC_API_KEY) { "<set, $($env:HYSA_PUBLIC_API_KEY.Length) chars>" } else { "<not set>" })
   PM2 Process:    hysa-prod
 
   Commands:
@@ -154,6 +154,6 @@ if ($env:HYSA_PUBLIC_URL) {
   Write-Host "  Public URL:    $($env:HYSA_PUBLIC_URL)" -ForegroundColor Green
 }
 if ($env:HYSA_PUBLIC_API_KEY) {
-  Write-Host "  API Key:       $($env:HYSA_PUBLIC_API_KEY)" -ForegroundColor Yellow
+  Write-Host "  API Key:       <set, $($env:HYSA_PUBLIC_API_KEY.Length) chars>" -ForegroundColor Yellow
 }
 Write-Host "  Summary:       DEPLOYMENT_SUMMARY.txt"

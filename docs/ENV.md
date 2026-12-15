@@ -14,7 +14,10 @@ Every environment variable read by the code. Values are examples only -
 | `HYSA_PUBLIC_HOST` | Public server bind address | `127.0.0.1` | - | `127.0.0.1` |
 | `HYSA_PUBLIC_URL` | Public URL of the tunnel; also implies tunnel mode | - | When behind a tunnel | `https://nagham.example.com` |
 | `HYSA_PUBLIC_API_KEY` | Key for the coding server's public-access guard | - | Production / tunnel mode | `replace-me` |
-| `HYSA_NAGHAM_API_KEYS` | Per-client keys for the Nagham surface (comma separated, header only) | - | Tunnel mode | `key-one,key-two` |
+| `HYSA_NAGHAM_API_KEYS` | Per-client keys for the Nagham surface (comma separated, header only, **min 32 chars each**) | - | Tunnel mode (hysa-public) | `key-one,key-two` |
+| `HYSA_NAGHAM_RATE_PER_KEY` | Nagham requests per minute per key | persona (20) | - | `20` |
+| `HYSA_NAGHAM_RATE_PER_IP` | Nagham requests per minute per IP | persona (20) | - | `20` |
+| `HYSA_NAGHAM_CONCURRENCY` | Nagham concurrent in-flight requests | persona (2) | - | `2` |
 | `HYSA_ALLOWED_ORIGINS` | Extra CORS origins (comma separated) | localhost defaults | Browser clients on another origin | `https://app.example.com` |
 | `HYSA_ALLOWED_HOSTS` | Extra allowed Host headers for the public surface | - | Tunnel hostname | `nagham.example.com` |
 | `HYSA_TRUST_PROXY` | Trust `X-Forwarded-For` (only behind a real reverse proxy) | unset | Behind a proxy | `true` |
@@ -26,8 +29,11 @@ Every environment variable read by the code. Values are examples only -
 | `HYSA_WATCHDOG_MAX_RESTARTS` | Watchdog restart budget | `10` | - | `10` |
 | `NODE_ENV` | `production` enables fail-closed defaults | - | Production | `production` |
 
-## Providers (server-side only)
+Required keys in production (the process refuses to start without them):
+`hysa-coding` needs `HYSA_PUBLIC_API_KEY`; `hysa-public` needs
+`HYSA_NAGHAM_API_KEYS` (each key >= 32 chars).
 
+## Providers (server-side only)
 | Name | Example (fake) |
 | --- | --- |
 | `OPENAI_API_KEY` | `sk-replace-me` |

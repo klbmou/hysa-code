@@ -141,7 +141,18 @@ No downtime: both keys are valid between steps 2 and 4.
 
 Per key and per IP: 20 requests/minute. Concurrency: 2 in-flight requests.
 Timeout: 60s. These come from the Nagham persona definition
-(`src/personas/nagham.ts`) and can be tuned there.
+(`src/personas/nagham.ts`) and can be tuned with environment variables:
+
+| Variable | Default |
+| --- | --- |
+| `HYSA_NAGHAM_RATE_PER_KEY` | 20 |
+| `HYSA_NAGHAM_RATE_PER_IP` | 20 |
+| `HYSA_NAGHAM_CONCURRENCY` | 2 |
+
+An external backend that serves many end users through one key can send an
+optional `x-hysa-user: <opaque-id>` header (max 64 chars, `[A-Za-z0-9_-]`) so
+each end user gets its own per-key budget. The header is untrusted metadata
+for rate limiting only; it never grants access.
 
 ## What not to do
 

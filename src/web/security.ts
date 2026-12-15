@@ -231,8 +231,11 @@ export function getClientIP(req: Request): string {
     const forwarded = req.headers?.['x-forwarded-for'];
     const raw = Array.isArray(forwarded) ? forwarded[0] : forwarded;
     if (typeof raw === 'string' && raw.trim()) {
-      const first = raw.split(',')[0]?.trim();
-      if (first) return first;
+      // Never trust the LEFTMOST entry: the client can forge it. Use the hop
+      // nearest to us (the rightmost), which the last trusted proxy appended.
+      const hops = raw.split(',').map(h => h.trim()).filter(Boolean);
+      const nearest = hops[hops.length - 1];
+      if (nearest) return nearest;
     }
   }
 
