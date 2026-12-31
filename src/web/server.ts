@@ -83,6 +83,9 @@ export async function startWebServer(port = 8787, host?: string): Promise<void> 
   app.use(createOriginGuard());
   app.use(createPublicAccessGuard());
 
+  // Auth (attaches req.user from session cookie/bearer; registers /api/auth/*)
+  registerAuthRoutes(app);
+
   // Local-only endpoints: never reachable through a proxy/tunnel, any mode.
   const LOCAL_ONLY_PATHS = [
     '/api/run',
