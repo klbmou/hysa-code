@@ -56,6 +56,7 @@ export { UNIVERSAL_SOVEREIGN_PERSONA };
 export const LOG = '[HYSA Chat]';
 
 function getWebUser(req: any): { id: string; displayName: string } | undefined {
+  // Identity comes ONLY from authenticated session (ignore body/query/header userId).
   const u = (req as any)?.user;
   if (u && typeof u.id === 'string') return { id: u.id, displayName: String(u.displayName || '') };
   return undefined;
@@ -70,7 +71,7 @@ function resolveWebDisplayName(req: any, configUserName?: string): string | unde
 
 function getWebMemoryNote(req: any): string | undefined {
   const web = getWebUser(req);
-  if (!web) return undefined;
+  if (!web) return undefined; // never inject local/guest memory into remote or unauthenticated requests
   try {
     const mem = loadUserMemory(web.id);
     return buildMemorySystemNote(web.displayName, mem);

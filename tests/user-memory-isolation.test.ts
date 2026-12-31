@@ -16,7 +16,7 @@ test('user store + per-user memory isolation', async (tctx) => {
   const store = await import('../src/auth/user-store.ts');
   const mem = await import('../src/auth/user-memory.ts');
 
-  await tctx.test('passwords are hashed with scrypt and verified with timing-safe compare', () => {
+  await tctx.test('passwords are hashed with scrypt and verified with timing-safe compare', async () => {
     const { hash, salt } = store.hashPassword('super-secret-123');
     assert.notEqual(hash, 'super-secret-123');
     assert.equal(hash.length, 128); // 64 bytes hex
@@ -24,8 +24,9 @@ test('user store + per-user memory isolation', async (tctx) => {
     assert.equal(store.verifyPassword('super-secret-123', salt, hash), true);
     assert.equal(store.verifyPassword('wrong-password', salt, hash), false);
 
-    const a = store.createUser({ email: 'a@example.com', password: 'password-a-123', displayName: 'Alice' });
-    const b = store.createUser({ email: 'b@example.com', password: 'password-b-123', displayName: 'Bob' });
+    process.env.HYSA_REGISTRATION = 'open';
+    const a = await store.createUser({ email: 'a@example.com', password: 'password-a-123', displayName: 'Alice' });
+    const b = await store.createUser({ email: 'b@example.com', password: 'password-b-123', displayName: 'Bob' });
     assert.notEqual(a.id, b.id);
     // stored record is hashed, not plaintext
     const raw = JSON.parse(fs.readFileSync(path.join(dir, 'users.json'), 'utf8')) as Array<{email:string; passwordHash:string; salt:string}>;
@@ -34,6 +35,7 @@ test('user store + per-user memory isolation', async (tctx) => {
     assert.notEqual(recA!.passwordHash, 'password-a-123');
     assert.equal(store.verifyPassword('password-a-123', recA!.salt, recA!.passwordHash), true);
     assert.equal(store.verifyPassword('password-b-123', recA!.salt, recA!.passwordHash), false);
+    process.env.HYSA_REGISTRATION = 'closed';
   });
 
   await tctx.test('User A memory/name/facts never returned or injected for User B', () => {
