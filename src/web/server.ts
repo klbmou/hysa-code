@@ -213,13 +213,11 @@ export async function startWebServer(port = 8787, host?: string): Promise<void> 
     }
   });
 
-  // ── User Preferences ─────────────────────────────────────────────
-  // ?? User Preferences (scoped to authenticated user) ?????????????????????
+  // -- User Preferences (scoped to authenticated user) ----------------------
   const resolveScopedUserId = (req: AuthRequest, res: express.Response): string | null => {
     // Identity comes ONLY from session. Never trust userId from body/query/header.
     if (req.user) {
       if (!isValidUserId(req.user.id)) { res.status(401).json({ error: 'Authentication required' }); return null; }
-      // If a path userId is present, it must match the session identity.
       const param = typeof req.params.userId === 'string' ? req.params.userId : '';
       if (param && param !== req.user.id) { res.status(403).json({ error: 'Forbidden' }); return null; }
       return req.user.id;
@@ -261,7 +259,7 @@ export async function startWebServer(port = 8787, host?: string): Promise<void> 
     }
   });
 
-  // ?? Per-user memory (strictly scoped) ???????????????????????????????????
+  // -- Per-user memory (strictly scoped) ------------------------------------
   const memoryUserId = (req: AuthRequest, res: express.Response): string | null => {
     if (req.user) {
       if (!isValidUserId(req.user.id)) { res.status(401).json({ error: 'Authentication required' }); return null; }
@@ -287,6 +285,342 @@ export async function startWebServer(port = 8787, host?: string): Promise<void> 
   app.delete('/api/memory', requireJson, (req: AuthRequest, res) => {
     const uid = memoryUserId(req, res); if (!uid) return;
     res.json(clearUserMemory(uid));
+  });
+
+  app.get('/api/project/tree', (_req, res) => {
+    try {
+      res.json(getProjectTree());
+    } catch (err: unknown) {
+      res.status(500).json({ error: (err as Error).message });
+    }
+  });
+
+  app.get('/api/file', (req, res) => {
+    const filePath = req.query.path as string;
+    if (!filePath) return res.status(400).json({ error: 'Missing path parameter' });
+    const result = getFileContent(filePath);
+    if (result.content === null) {
+      return res.status(404).json({ error: result.error || 'File not found' });
+    }
+    res.json({ content: result.content });
+  });
+
+  app.post('/api/file/save', (req, res) => {
+    const { path, content } = req.body as { path: string; content: string };
+    if (!path) return res.status(400).json({ error: 'Missing path' });
+    const result = saveFile(path, content);
+    if (!result.success) {
+      return res.status(400).json({ error: result.error });
+    }
+    res.json({ success: true, diff: result.diff });
+  });
+
+  app.post('/api/file/preview', (req, res) => {
+    const { path, content } = req.body as { path: string; content: string };
+    if (!path) return res.status(400).json({ error: 'Missing path' });
+    const diff = getFilePreview(path, content);
+    res.json({ diff });
+  });
+
+  app.post('/api/chat', rateLimitRoute(chatLimiter, '/api/chat'), async (req, res) => {
+    try {
+      const result = await handleChat(req.body);
+      res.json(result);
+    } catch (err: unknown) {
+      const e = err as Error;
+      res.status(500).json({ error: e.message });
+    }
+  });
+
+  app.post('/api/chat/fix-error', (req, res) => {
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+    handleErrorFix(req, (event: any) => res.write(event));
+  });
+
+  app.post('/api/git/generate-commit', generateCommitMessage);
+
+  app.post('/api/transcribe', rateLimitRoute(transcribeLimiter, '/api/transcribe'), async (req, res) => {
+    const result = await handleTranscribe(req.body);
+    res.status(result.status).json(result.body);
+  });
+
+  app.post('/api/chat/stream', rateLimitRoute(chatLimiter, '/api/chat/stream'), async (req, res) => {
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders();
+
+    const writeEvent = (event: string) => {
+      try { res.write(event); } catch { /* client disconnected */ }
+    };
+
+    await handleChatStream(req.body, writeEvent);
+    res.end();
+  });
+
+  app.post('/api/chat/continue', rateLimitRoute(chatLimiter, '/api/chat/continue'), async (req, res) => {
+    try {
+      const { messages, toolCalls, toolResults } = req.body as { messages: { role: string; content: string }[]; toolCalls: { type: string; params: Record<string, string> }[]; toolResults: string[] };
+      if (!messages || !toolCalls || !toolResults) {
+        return res.status(400).json({ error: 'Missing messages, toolCalls, or toolResults' });
+      }
+      const result = await continueChat(messages, toolCalls, toolResults);
+      res.json(result);
+    } catch (err: unknown) {
+      const e = err as Error;
+      res.status(500).json({ error: e.message });
+    }
+  });
+
+  // ── Agent Action Resolution ─────────────────────────
+  app.post('/api/agent/resolve-action', async (req, res) => {
+    try {
+      const { actionId, approved } = req.body as { actionId: string; approved: boolean };
+      if (!actionId || typeof approved !== 'boolean') {
+        return res.status(400).json({ ok: false, error: 'Missing actionId or approved flag' });
+      }
+
+      const { resolvePendingAction } = await import('./action-resolver.js');
+      const result = resolvePendingAction(actionId, approved);
+      if (!result.ok) {
+        return res.status(404).json({ ok: false, error: result.error });
+      }
+
+      res.json({ ok: true, actionId, approved, status: result.action?.status });
+    } catch (err: unknown) {
+      const e = err as Error;
+      res.status(500).json({ ok: false, error: e.message });
+    }
+  });
+
+  app.get('/api/agent/pending-actions', async (_req, res) => {
+    try {
+      const { listPendingActions } = await import('./action-resolver.js');
+      res.json({ ok: true, actions: listPendingActions() });
+    } catch (err: unknown) {
+      const e = err as Error;
+      res.status(500).json({ ok: false, error: e.message });
+    }
+  });
+
+  // ── Agent Tool Plan / Execute / Multi-step ─────────────────────
+  app.post('/api/agent/plan-tools', async (req, res) => {
+    try {
+      const { handlePlanTools } = await import('./agent-api.js');
+      const result = handlePlanTools(req.body);
+      res.json({ ok: true, ...result });
+    } catch (err: unknown) {
+      const e = err as Error;
+      res.status(400).json({ ok: false, error: e.message });
+    }
+  });
+
+  app.post('/api/agent/execute-tools', async (req, res) => {
+    try {
+      const { handleExecuteTools } = await import('./agent-api.js');
+      const result = await handleExecuteTools(req.body);
+      res.json({ ok: true, ...result });
+    } catch (err: unknown) {
+      const e = err as Error;
+      res.status(400).json({ ok: false, error: e.message });
+    }
+  });
+
+  app.post('/api/agent/multi-step', async (req, res) => {
+    try {
+      const { handleMultiStep } = await import('./agent-api.js');
+      const result = await handleMultiStep(req.body);
+      res.json({ ok: true, ...result });
+    } catch (err: unknown) {
+      const e = err as Error;
+      res.status(400).json({ ok: false, error: e.message });
+    }
+  });
+
+  // ── Workspace Management Endpoints ─────────────────
+  app.get('/api/workspace/current', async (_req, res) => {
+    try {
+      const { getWorkspaceInfo } = await import('./workspace.js');
+      res.json(getWorkspaceInfo());
+    } catch (err: unknown) {
+      const e = err as Error;
+      res.status(500).json({ ok: false, error: e.message });
+    }
+  });
+
+  app.get('/api/workspace/select', async (_req, res) => {
+    try {
+      const { getWorkspaceInfo } = await import('./workspace.js');
+      res.json(getWorkspaceInfo());
+    } catch (err: unknown) {
+      const e = err as Error;
+      res.status(500).json({ ok: false, error: e.message });
+    }
+  });
+
+  app.post('/api/workspace/select', async (_req, res) => {
+    try {
+      const { pickFolderNative, setActiveWorkspaceRoot, getWorkspaceInfo } = await import('./workspace.js');
+      const folder = await pickFolderNative();
+      if (!folder) {
+        return res.json({ cancelled: true, ...getWorkspaceInfo() });
+      }
+      const switchResult = setActiveWorkspaceRoot(folder);
+      if (!switchResult.ok) {
+        return res.status(400).json({ ok: false, error: switchResult.error });
+      }
+      res.json({ ok: true, changed: true, path: switchResult.path, name: switchResult.name });
+    } catch (err: unknown) {
+      const e = err as Error;
+      res.status(500).json({ ok: false, error: e.message });
+    }
+  });
+
+  app.post('/api/workspace/pick-folder', async (_req, res) => {
+    try {
+      const { pickFolderNative, setActiveWorkspaceRoot, getWorkspaceInfo } = await import('./workspace.js');
+      const folder = await pickFolderNative();
+      if (!folder) {
+        return res.json({ cancelled: true, ...getWorkspaceInfo() });
+      }
+      const switchResult = setActiveWorkspaceRoot(folder);
+      if (!switchResult.ok) {
+        return res.status(400).json({ ok: false, error: switchResult.error });
+      }
+      res.json({ ok: true, changed: true, path: switchResult.path, name: switchResult.name });
+    } catch (err: unknown) {
+      const e = err as Error;
+      res.status(500).json({ ok: false, error: e.message });
+    }
+  });
+
+  app.post('/api/workspace/set-folder', async (req, res) => {
+    try {
+      const { path } = req.body as { path: string };
+      if (!path) return res.status(400).json({ ok: false, error: 'Missing path parameter' });
+      const { setActiveWorkspaceRoot } = await import('./workspace.js');
+      const switchResult = setActiveWorkspaceRoot(path);
+      if (!switchResult.ok) {
+        return res.status(400).json({ ok: false, error: switchResult.error });
+      }
+      res.json(switchResult);
+    } catch (err: unknown) {
+      const e = err as Error;
+      res.status(500).json({ ok: false, error: e.message });
+    }
+  });
+
+  // ── Desktop Executable Endpoints ────────────────────
+  app.get('/api/desktop/status', async (_req, res) => {
+    try {
+      const { getDesktopBinaryInfo } = await import('./desktop.js');
+      const info = getDesktopBinaryInfo();
+      if (!info.ready) {
+        return res.status(404).json(info);
+      }
+      res.json(info);
+    } catch (err: unknown) {
+      const e = err as Error;
+      res.status(500).json({ ready: false, error: e.message });
+    }
+  });
+
+  app.get('/api/desktop/download', async (_req, res) => {
+    try {
+      const { getDesktopBinaryPath } = await import('./desktop.js');
+      const exePath = getDesktopBinaryPath();
+      if (!exePath) {
+        return res.status(404).json({ error: 'HYSA.exe not found on server disk.' });
+      }
+      res.download(exePath, 'HYSA.exe', (err) => {
+        if (err && !res.headersSent) {
+          res.status(500).json({ error: 'Failed to stream desktop executable' });
+        }
+      });
+    } catch (err: unknown) {
+      const e = err as Error;
+      if (!res.headersSent) {
+        res.status(500).json({ error: e.message });
+      }
+    }
+  });
+
+  app.post('/api/run', createEndpointBlocker({ envVar: 'HYSA_ENABLE_DANGEROUS_WEB_ACTIONS', label: 'dangerous' }), async (req, res) => {
+    const { command } = req.body as { command: string };
+    if (!command) return res.status(400).json({ error: 'Missing command' });
+    try {
+      const { getActiveWorkspaceRoot } = await import('./workspace.js');
+      // Route through the same classifier/approval pipeline as the run_command tool.
+      const toolResult = await runCommandTool.run(
+        { command },
+        { cwd: getActiveWorkspaceRoot(), approved: true, source: 'web' },
+      );
+      if (!toolResult.ok) {
+        return res.status(403).json({ stdout: '', stderr: toolResult.error || 'Command blocked', error: toolResult.error || 'Command blocked' });
+      }
+      const output = toolResult.output as { stdout?: string; stderr?: string } | undefined;
+      res.json({ stdout: (output?.stdout || '').trim(), stderr: (output?.stderr || '').trim() });
+    } catch {
+      res.status(500).json({ stdout: '', stderr: 'Command failed', error: 'Command failed' });
+    }
+  });
+
+  app.get('/api/yolo', createEndpointBlocker({ envVar: 'HYSA_ENABLE_DANGEROUS_WEB_ACTIONS', label: 'dangerous' }), (_req, res) => {
+    res.json(getYoloStatus());
+  });
+
+  app.post('/api/yolo', createEndpointBlocker({ envVar: 'HYSA_ENABLE_DANGEROUS_WEB_ACTIONS', label: 'dangerous' }), (req, res) => {
+    const { enabled } = req.body as { enabled: boolean };
+    res.json(setYoloStatus(enabled));
+  });
+
+  // Image generation goes through 9Router only. One image at a time: the
+  // upstream call can take tens of seconds and a local machine must not be
+  // exhausted by parallel generations.
+  let imageInFlight = false;
+  app.get('/api/image/status', async (_req, res) => {
+    try {
+      const status = await getImageStatus();
+      res.json({ available: status.available, reason: status.reason, model: status.model });
+    } catch {
+      res.json({ available: false, reason: 'حالة الصور غير متاحة الآن.' });
+    }
+  });
+
+  app.post('/api/image/generate', rateLimitRoute(imageLimiter, '/api/image/generate'), async (req, res) => {
+    if (imageInFlight) {
+      return res.status(429).json({ ok: false, error: 'IMAGE_BUSY', message: 'صورة واحدة في كل مرة. انتظر قليلًا.' });
+    }
+    const { prompt } = req.body as { prompt: string };
+    if (!prompt) return res.status(400).json({ ok: false, error: 'الطلب فارغ. اكتب وصف الصورة.' });
+    imageInFlight = true;
+    try {
+      const result = await generateImage(prompt);
+      const status = result.imageUrl ? 200 : result.code === 'IMAGE_RATE_LIMITED' ? 429 : 503;
+      res.status(status).json(result);
+    } catch {
+      res.status(500).json({ ok: false, error: 'تعذّر إنشاء الصورة الآن. جرّب مرة أخرى.' });
+    } finally {
+      imageInFlight = false;
+    }
+  });
+
+  app.get('/api/debug/image', createEndpointBlocker({ envVar: 'HYSA_ENABLE_DEBUG_API', label: 'debug' }), async (_req, res) => {
+    const status = await getImageStatus();
+    res.json({ ok: status.available, backend: '9Router', available: status.available, model: status.model, reason: status.reason });
+  });
+
+  app.get('/api/debug/search', createEndpointBlocker({ envVar: 'HYSA_ENABLE_DEBUG_API', label: 'debug' }), async (req, res) => {
+    try {
+      const q = (req.query.q as string) || 'test';
+      const diag = getSearchDiagnostics();
+      const results = await searchWeb(q, { maxResults: 5 });
+      res.json({ ok: true, query: q, provider: diag.provider, hasTavilyKey: diag.hasTavilyKey, isReliable: diag.isReliable, resultCount: results.length, results: results.map(r => ({ title: r.title, url: r.url, snippet: r.snippet?.slice(0, 200) })) });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: (err as Error).message });
+    }
   });
 
   app.get('/api/fallback', (_req, res) => {

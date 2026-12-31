@@ -214,8 +214,15 @@ try {
   $r = Invoke-Checked -Uri "$codingBase/api/preferences/../evil" -Headers @{ 'X-Forwarded-For' = '6.6.6.6' }
   Write-Result "preferences traversal/proxied rejected (401/403/404)" $(if ($r.Status -in 400,401,403,404) { 'OK' } else { 'FAIL' }) "got $($r.Status)"
 
-  $r = Invoke-Checked -Uri "$codingBase/api/auth/login" -Method POST -Body '{"email":"a@b.com","password":"password-123"}' -Headers @{ 'Content-Type' = 'text/plain' }
-  Write-Result "auth login requires application/json (415)" $(if ($r.Status -eq 415) { 'OK' } else { 'FAIL' }) "got $($r.Status)"
+  # Send text/plain explicitly (Invoke-Checked forces application/json when Body is set).
+  try {
+    $raw = Invoke-WebRequest -Uri "$codingBase/api/auth/login" -Method POST -Body '{"email":"a@b.com","password":"password-123"}' -ContentType 'text/plain' -UseBasicParsing -TimeoutSec 10
+    $ctStatus = [int]$raw.StatusCode
+  } catch {
+    $ctStatus = 0
+    if ($_.Exception.Response) { $ctStatus = [int]$_.Exception.Response.StatusCode }
+  }
+  Write-Result "auth login requires application/json (415)" $(if ($ctStatus -eq 415) { 'OK' } else { 'FAIL' }) "got $ctStatus"
 
   $r = Invoke-Checked -Uri "$codingBase/api/memory" -Method DELETE
   Write-Result "DELETE /api/memory without json/proper auth rejected (401/415)" $(if ($r.Status -in 401,415) { 'OK' } else { 'FAIL' }) "got $($r.Status)"
