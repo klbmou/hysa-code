@@ -333,7 +333,7 @@ export default function SettingsPanel({ userId, theme, setTheme, onClose, onClea
                   <div style={{ display: 'flex', gap: 8 }}>
                     <button type="button" onClick={() => {
                       setMemBusy(true);
-                      void memApi<ServerMemory>('/api/memory', { method: 'DELETE' })
+                      void memApi<ServerMemory>('/api/memory', { method: 'DELETE', body: JSON.stringify({}) })
                         .then(m => { setServerMemory(m); memory.saveMemories([]); refreshMemory(); })
                         .catch(() => {})
                         .finally(() => { setMemBusy(false); setConfirmClearMemory(false); });

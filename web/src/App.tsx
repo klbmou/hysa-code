@@ -1584,7 +1584,7 @@ export default function App() {
     } finally { setAuthBusy(false); }
   };
   const logout = async () => {
-    try { await apiFetch('/api/auth/logout', { method: 'POST' }); } catch {}
+    try { await apiFetch('/api/auth/logout', { method: 'POST', body: JSON.stringify({}) }); } catch {}
     setAuthUser(null);
   };
   const handlePickWorkspace = useCallback(async () => {
