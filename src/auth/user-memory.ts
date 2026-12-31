@@ -128,6 +128,11 @@ function normalizeFact(s: string): string {
   return s.trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
+export async function mergeUserMemoryFactsAsync(userId: string, newFacts: string[], recentTopic?: string | null): Promise<UserMemory> {
+  const file = memoryFile(userId);
+  return withLock(file, async () => mergeUserMemoryFacts(userId, newFacts, recentTopic));
+}
+
 export function mergeUserMemoryFacts(userId: string, newFacts: string[], recentTopic?: string | null): UserMemory {
   const mem = loadUserMemory(userId);
   if (!mem.enabled) return mem;

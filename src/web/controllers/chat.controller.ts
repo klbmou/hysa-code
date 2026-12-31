@@ -49,7 +49,7 @@ import {
 import type { HysaModelConfig } from '../../server/modelRouter.js';
 import { normalizeCognitiveMode, shouldIntercept, dispatchCognitivePipeline } from '../../ai/router.js';
 import { enhanceCodeOutput } from '../../ai/enhancer.js';
-import { loadUserMemory, mergeUserMemoryFacts, buildMemorySystemNote, extractMemoryFactsHeuristic } from '../../auth/user-memory.js';
+import { loadUserMemory, mergeUserMemoryFactsAsync, buildMemorySystemNote, extractMemoryFactsHeuristic } from '../../auth/user-memory.js';
 import type { Request } from 'express';
 export { UNIVERSAL_SOVEREIGN_PERSONA };
 
@@ -93,7 +93,7 @@ function scheduleMemoryLearn(userId: string | undefined, enabled: boolean, userM
   setTimeout(() => {
     try {
       const extracted = extractMemoryFactsHeuristic(msg, reply);
-      mergeUserMemoryFacts(userId, extracted.facts, extracted.recentTopic);
+      void mergeUserMemoryFactsAsync(userId, extracted.facts, extracted.recentTopic);
     } catch {
       // fail silently (never break chat)
     }
