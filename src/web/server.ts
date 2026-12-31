@@ -22,6 +22,10 @@ import { handleTranscribe } from './controllers/transcribe.controller.js';
 import { getStatus, getConfig, getSystemResources, generateContextMap, updateConfig, getYoloStatus, setYoloStatus, getFallbackStatus } from './controllers/system.controller.js';
 import { getProjectTree, getFileContent, saveFile, getFilePreview } from './controllers/files.controller.js';
 import { loadPreferences, savePreferences } from './preferences.js';
+import { registerAuthRoutes, isRealLocalRequest, requireJson } from './middleware/auth.js';
+import type { AuthRequest } from './middleware/auth.js';
+import { loadUserMemory, clearUserMemory, setUserMemoryEnabled } from '../auth/user-memory.js';
+import { isValidUserId } from '../auth/user-store.js';
 import { searchWeb, formatSearchResults, getSearchDiagnostics } from '../tools/web-search.js';
 import { RateLimiter } from './rate-limiter.js';
 import { securityHeaders, getClientIP, createOriginGuard, createPublicAccessGuard, createEndpointBlocker, rateLimitResponse, createCorsMiddleware, createHostGuard, createLocalOnlyGuard, isLocalRequest, assertStartupSecurityConfig } from './security.js';
@@ -78,6 +82,9 @@ export async function startWebServer(port = 8787, host?: string): Promise<void> 
   app.use(createHostGuard());
   app.use(createOriginGuard());
   app.use(createPublicAccessGuard());
+
+  // Auth (attaches req.user from session cookie/bearer; registers /api/auth/*)
+  registerAuthRoutes(app);
 
   // Local-only endpoints: never reachable through a proxy/tunnel, any mode.
   const LOCAL_ONLY_PATHS = [
@@ -206,32 +213,78 @@ export async function startWebServer(port = 8787, host?: string): Promise<void> 
     }
   });
 
-  // ── User Preferences ─────────────────────────────────────────────
-  app.get('/api/preferences/:userId', (req, res) => {
+  // -- User Preferences (scoped to authenticated user) ----------------------
+  const resolveScopedUserId = (req: AuthRequest, res: express.Response): string | null => {
+    // Identity comes ONLY from session. Never trust userId from body/query/header.
+    if (req.user) {
+      if (!isValidUserId(req.user.id)) { res.status(401).json({ error: 'Authentication required' }); return null; }
+      const param = typeof req.params.userId === 'string' ? req.params.userId : '';
+      if (param && param !== req.user.id) { res.status(403).json({ error: 'Forbidden' }); return null; }
+      return req.user.id;
+    }
+    // Local fallback ONLY for real loopback requests with no proxy headers.
+    if (isRealLocalRequest(req)) {
+      const param = typeof req.params.userId === 'string' ? req.params.userId : '';
+      if (param && param !== 'local') { res.status(403).json({ error: 'Forbidden' }); return null; }
+      return 'local';
+    }
+    res.status(401).json({ error: 'Authentication required' });
+    return null;
+  };
+
+  app.get('/api/preferences/:userId', (req: AuthRequest, res) => {
     try {
-      const prefs = loadPreferences(req.params.userId);
-      res.json(prefs);
-    } catch (err: unknown) {
-      res.status(500).json({ error: (err as Error).message });
+      const uid = resolveScopedUserId(req, res); if (!uid) return;
+      res.json(loadPreferences(uid));
+    } catch (_err: unknown) {
+      res.status(500).json({ error: 'Failed to load preferences' });
     }
   });
 
-  app.post('/api/preferences/:userId', (req, res) => {
+  app.post('/api/preferences/:userId', requireJson, (req: AuthRequest, res) => {
     try {
-      const prefs = savePreferences(req.params.userId, req.body);
-      res.json(prefs);
-    } catch (err: unknown) {
-      res.status(400).json({ error: (err as Error).message });
+      const uid = resolveScopedUserId(req, res); if (!uid) return;
+      res.json(savePreferences(uid, req.body));
+    } catch (_err: unknown) {
+      res.status(500).json({ error: 'Failed to save preferences' });
     }
   });
 
-  app.put('/api/preferences/:userId', (req, res) => {
+  app.put('/api/preferences/:userId', requireJson, (req: AuthRequest, res) => {
     try {
-      const prefs = savePreferences(req.params.userId, req.body);
-      res.json(prefs);
-    } catch (err: unknown) {
-      res.status(400).json({ error: (err as Error).message });
+      const uid = resolveScopedUserId(req, res); if (!uid) return;
+      res.json(savePreferences(uid, req.body));
+    } catch (_err: unknown) {
+      res.status(500).json({ error: 'Failed to save preferences' });
     }
+  });
+
+  // -- Per-user memory (strictly scoped) ------------------------------------
+  const memoryUserId = (req: AuthRequest, res: express.Response): string | null => {
+    if (req.user) {
+      if (!isValidUserId(req.user.id)) { res.status(401).json({ error: 'Authentication required' }); return null; }
+      return req.user.id;
+    }
+    if (isRealLocalRequest(req)) return 'local';
+    res.status(401).json({ error: 'Authentication required' });
+    return null;
+  };
+
+  app.get('/api/memory', (req: AuthRequest, res) => {
+    const uid = memoryUserId(req, res); if (!uid) return;
+    res.json(loadUserMemory(uid));
+  });
+
+  app.patch('/api/memory', requireJson, (req: AuthRequest, res) => {
+    const uid = memoryUserId(req, res); if (!uid) return;
+    const body = (req.body || {}) as { enabled?: boolean };
+    if (typeof body.enabled === 'boolean') return res.json(setUserMemoryEnabled(uid, body.enabled));
+    res.json(loadUserMemory(uid));
+  });
+
+  app.delete('/api/memory', requireJson, (req: AuthRequest, res) => {
+    const uid = memoryUserId(req, res); if (!uid) return;
+    res.json(clearUserMemory(uid));
   });
 
   app.get('/api/project/tree', (_req, res) => {

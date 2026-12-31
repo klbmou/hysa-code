@@ -1,8 +1,10 @@
-import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { readFileSync, writeFileSync, existsSync, mkdirSync, renameSync, chmodSync } from 'node:fs';
+import { join, resolve, sep } from 'node:path';
 import { homedir } from 'node:os';
 
 const CONFIG_DIR = join(homedir(), '.hysa');
+const MAX_PREF_BYTES = 64 * 1024;
+const MAX_FACTS = 50;
 
 export type VerbosityLevel = 'Concise' | 'Balanced' | 'Detailed';
 export type AiTone = 'Professional' | 'Friendly / Supportive' | 'Witty / Humorous' | 'Academic';
@@ -54,16 +56,27 @@ const DEFAULTS: UserPreferences = {
 
 function ensureDir(): void {
   try {
-    if (!existsSync(CONFIG_DIR)) mkdirSync(CONFIG_DIR, { recursive: true });
+    if (!existsSync(CONFIG_DIR)) mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 });
+    try { chmodSync(CONFIG_DIR, 0o700); } catch { /* noop */ }
   } catch {
     // non-fatal
   }
 }
 
+function isValidUserId(userId: unknown): userId is string {
+  if (typeof userId !== 'string') return false;
+  if (!/^[A-Za-z0-9][A-Za-z0-9_-]{1,127}$/.test(userId)) return false;
+  if (/^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i.test(userId)) return false;
+  return true;
+}
+
 function prefPath(userId: string): string {
-  // Sanitize any path separators from the userId to avoid traversal
-  const safeId = String(userId || 'default').replace(/[\\/]/g, '_');
-  return join(CONFIG_DIR, `prefs_${safeId}.json`);
+  const safeId = isValidUserId(userId) ? userId : 'local';
+  const base = resolve(CONFIG_DIR);
+  const full = resolve(base, `prefs_${safeId}.json`);
+  const prefix = base.endsWith(sep) ? base : base + sep;
+  if (!full.startsWith(prefix)) throw new Error('Invalid user id');
+  return full;
 }
 
 function oneOf<T extends string>(value: unknown, allowed: readonly T[], fallback: T): T {
@@ -72,21 +85,25 @@ function oneOf<T extends string>(value: unknown, allowed: readonly T[], fallback
     : fallback;
 }
 
+function cleanText(input: unknown, max: number): string {
+  return String(input ?? '').replace(/[\u0000-\u001F\u007F]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+}
+
 function sanitizeMemory(facts: unknown): MemoryFactShape[] {
   if (!Array.isArray(facts)) return [];
   const out: MemoryFactShape[] = [];
-  for (const f of facts) {
+  for (const f of facts.slice(-MAX_FACTS)) {
     if (f && typeof f === 'object') {
       const rec = f as Record<string, unknown>;
       if (typeof rec.fact === 'string' && rec.fact.trim()) {
         out.push({
-          fact: rec.fact.trim().slice(0, 2000),
+          fact: cleanText(rec.fact, 500),
           createdAt: typeof rec.createdAt === 'number' ? rec.createdAt : Date.now(),
         });
       }
     }
   }
-  return out;
+  return out.slice(-MAX_FACTS);
 }
 
 const VERBOSITY_LEVELS = ['Concise', 'Balanced', 'Detailed'] as const;
@@ -99,10 +116,10 @@ const CODE_THEMES = ['Dracula', 'GitHub Dark', 'One Dark'] as const;
 
 function sanitize(raw: Record<string, unknown>, current: UserPreferences): UserPreferences {
   return {
-    theme: typeof raw.theme === 'string' ? raw.theme.slice(0, 50) : current.theme,
+    theme: typeof raw.theme === 'string' ? cleanText(raw.theme, 50) : current.theme,
     language: oneOf(raw.language, LANGUAGES, current.language || 'en'),
-    provider: typeof raw.provider === 'string' ? raw.provider.slice(0, 100) : current.provider,
-    model: typeof raw.model === 'string' ? raw.model.slice(0, 200) : current.model,
+    provider: typeof raw.provider === 'string' ? cleanText(raw.provider, 100) : current.provider,
+    model: typeof raw.model === 'string' ? cleanText(raw.model, 200) : current.model,
     memoryFacts: sanitizeMemory(raw.memoryFacts),
     verbosity: oneOf(raw.verbosity, VERBOSITY_LEVELS, current.verbosity),
     tone: oneOf(raw.tone, TONES, current.tone),
@@ -110,7 +127,7 @@ function sanitize(raw: Record<string, unknown>, current: UserPreferences): UserP
     autoMemory: typeof raw.autoMemory === 'boolean' ? raw.autoMemory : current.autoMemory,
     fontSize: oneOf(raw.fontSize, FONT_SIZES, current.fontSize),
     codeTheme: oneOf(raw.codeTheme, CODE_THEMES, current.codeTheme),
-    customSystemPrompt: typeof raw.customSystemPrompt === 'string' ? raw.customSystemPrompt.slice(0, 10000) : current.customSystemPrompt,
+    customSystemPrompt: typeof raw.customSystemPrompt === 'string' ? cleanText(raw.customSystemPrompt, 4000) : current.customSystemPrompt,
     systemPromptEnabled: typeof raw.systemPromptEnabled === 'boolean' ? raw.systemPromptEnabled : current.systemPromptEnabled,
     searchEnabled: typeof raw.searchEnabled === 'boolean' ? raw.searchEnabled : current.searchEnabled,
   };
@@ -121,6 +138,7 @@ export function loadPreferences(userId: string): UserPreferences {
     const path = prefPath(userId);
     if (existsSync(path)) {
       const raw = readFileSync(path, 'utf-8');
+      if (raw.length > MAX_PREF_BYTES) return { ...DEFAULTS, memoryFacts: [] };
       const parsed = JSON.parse(raw) as Record<string, unknown>;
       return sanitize(parsed, DEFAULTS);
     }
@@ -132,13 +150,18 @@ export function loadPreferences(userId: string): UserPreferences {
 
 export function savePreferences(userId: string, prefs: Partial<UserPreferences>): UserPreferences {
   const current = loadPreferences(userId);
-  const merged = sanitize({ ...current, ...prefs }, current);
+  const merged = sanitize({ ...current, ...(prefs as Record<string, unknown>) }, current);
   try {
     ensureDir();
-    writeFileSync(prefPath(userId), JSON.stringify(merged, null, 2), 'utf-8');
-  } catch (err) {
+    const path = prefPath(userId);
+    const json = JSON.stringify(merged, null, 2);
+    if (json.length > MAX_PREF_BYTES) throw new Error('Preferences too large');
+    const tmp = path + '.tmp-' + process.pid + '-' + Date.now();
+    writeFileSync(tmp, json, { encoding: 'utf-8', mode: 0o600 });
+    renameSync(tmp, path);
+    try { chmodSync(path, 0o600); } catch { /* noop */ }
+  } catch {
     // non-fatal persistence error; return merged so UI still works in-memory
-    console.warn(`[prefs] failed to persist for ${userId}:`, (err as Error).message);
   }
   return merged;
 }

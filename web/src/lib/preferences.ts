@@ -45,6 +45,7 @@ export async function fetchPreferences(userId: string): Promise<UserPreferences 
   try {
     const res = await fetch(`/api/preferences/${encodeURIComponent(userId)}`, {
       headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
       signal: AbortSignal.timeout(8000),
     });
     if (!res.ok) return null;
@@ -62,6 +63,7 @@ export async function savePreferences(
     const res = await fetch(`/api/preferences/${encodeURIComponent(userId)}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
       body: JSON.stringify(prefs),
       signal: AbortSignal.timeout(8000),
     });

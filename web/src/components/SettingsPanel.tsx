@@ -1,6 +1,14 @@
 ﻿import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { MemoryManager } from '../utils/MemoryManager.js';
 import type { MemoryFact } from '../utils/MemoryManager.js';
+
+type ServerMemory = { enabled: boolean; facts: string[]; recentTopic: string | null; updatedAt: string };
+async function memApi<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(path, { credentials: 'include', headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) }, ...init });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error((data as any)?.error || ('Request failed (' + res.status + ')'));
+  return data as T;
+}
 import {
   PREFERENCE_DEFAULTS,
   fetchPreferences,
@@ -96,9 +104,12 @@ export default function SettingsPanel({ userId, theme, setTheme, onClose, onClea
 
   const memory = useMemo(() => MemoryManager.bind(userId), [userId]);
   const [facts, setFacts] = useState<MemoryFact[]>(memory.getMemories());
+  const [serverMemory, setServerMemory] = useState<ServerMemory | null>(null);
+  const [memBusy, setMemBusy] = useState(false);
 
   useEffect(() => {
     let mounted = true;
+    void memApi<ServerMemory>('/api/memory').then(m => { if (mounted) setServerMemory(m); }).catch(() => {});
     void fetchPreferences(userId).then(loaded => {
       if (!mounted || !loaded) return;
       setPrefs(loaded);
@@ -278,43 +289,59 @@ export default function SettingsPanel({ userId, theme, setTheme, onClose, onClea
 
           {tab === 'memory' && (
             <div>
-              <Row label="Memory" hint="Allow HYSA to remember useful details from your conversations.">
-                <Toggle checked={prefs.autoMemory} onChange={v => update({ autoMemory: v })} label="Memory enabled" />
+              <Row label="Memory" hint="Allow HYSA to remember useful details from your conversations (per account).">
+                <Toggle
+                  checked={serverMemory ? serverMemory.enabled : prefs.autoMemory}
+                  onChange={v => {
+                    update({ autoMemory: v });
+                    setMemBusy(true);
+                    void memApi<ServerMemory>('/api/memory', { method: 'PATCH', body: JSON.stringify({ enabled: v }) })
+                      .then(m => setServerMemory(m))
+                      .catch(() => {})
+                      .finally(() => setMemBusy(false));
+                  }}
+                  label="Memory enabled"
+                />
               </Row>
               <div style={{ padding: '16px 0', borderBottom: '1px solid var(--border)' }}>
                 <SectionTitle>Saved memories</SectionTitle>
-                <p style={{ margin: '0 0 12px', fontSize: 12, color: 'var(--muted-foreground)' }}>Facts HYSA has saved about you.</p>
-                {facts.length === 0 ? (
+                <p style={{ margin: '0 0 12px', fontSize: 12, color: 'var(--muted-foreground)' }}>Facts HYSA has saved for this account.</p>
+                {((serverMemory?.facts?.length || 0) === 0 && facts.length === 0) ? (
                   <div style={{ fontSize: 13, color: 'var(--muted-foreground)', padding: '14px 0' }}>No saved memories yet.</div>
                 ) : (
                   <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    {facts.map((fact, index) => (
-                      <li key={`${fact.createdAt}-${index}`} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '10px 12px', border: '1px solid var(--border)', borderRadius: 10, background: 'var(--card)' }}>
-                        <span style={{ fontSize: 13, color: 'var(--foreground)', lineHeight: 1.5 }}>{fact.fact}</span>
-                        <button
-                          type="button"
-                          onClick={() => { memory.deleteMemory(index); refreshMemory(); }}
-                          style={{ background: 'transparent', border: 'none', color: 'var(--muted-foreground)', cursor: 'pointer', fontSize: 12, padding: '4px 6px' }}
-                        >
-                          Remove
-                        </button>
+                    {(serverMemory?.facts?.length ? serverMemory.facts : facts.map(f => f.fact)).map((fact, index) => (
+                      <li key={index + '-' + String(fact).slice(0, 20)} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '10px 12px', border: '1px solid var(--border)', borderRadius: 10, background: 'var(--card)' }}>
+                        <span style={{ fontSize: 13, color: 'var(--foreground)', lineHeight: 1.5 }}>{fact}</span>
+                        {!serverMemory?.facts?.length && (
+                          <button type="button" onClick={() => { memory.deleteMemory(index); refreshMemory(); }} style={{ background: 'transparent', border: 'none', color: 'var(--muted-foreground)', cursor: 'pointer', fontSize: 12, padding: '4px 6px' }}>Remove</button>
+                        )}
                       </li>
                     ))}
                   </ul>
                 )}
+                {serverMemory?.recentTopic && (
+                  <div style={{ marginTop: 12, fontSize: 12, color: 'var(--muted-foreground)' }}>Last topic: {serverMemory.recentTopic}</div>
+                )}
               </div>
               <div style={{ padding: '16px 0', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16 }}>
                 <div>
-                  <div style={{ fontSize: 14, color: 'var(--foreground)', fontWeight: 500 }}>Clear saved memory</div>
-                  <div style={{ fontSize: 12, color: 'var(--muted-foreground)', marginTop: 4 }}>Remove all saved memories from this device.</div>
+                  <div style={{ fontSize: 14, color: 'var(--foreground)', fontWeight: 500 }}>Clear my memory</div>
+                  <div style={{ fontSize: 12, color: 'var(--muted-foreground)', marginTop: 4 }}>Remove all saved memories for this account.</div>
                 </div>
                 {confirmClearMemory ? (
                   <div style={{ display: 'flex', gap: 8 }}>
-                    <button type="button" onClick={clearMemory} style={{ padding: '8px 12px', borderRadius: 10, border: '1px solid var(--border)', background: 'var(--foreground)', color: 'var(--background)', fontSize: 13, cursor: 'pointer' }}>Confirm</button>
+                    <button type="button" onClick={() => {
+                      setMemBusy(true);
+                      void memApi<ServerMemory>('/api/memory', { method: 'DELETE', body: JSON.stringify({}) })
+                        .then(m => { setServerMemory(m); memory.saveMemories([]); refreshMemory(); })
+                        .catch(() => {})
+                        .finally(() => { setMemBusy(false); setConfirmClearMemory(false); });
+                    }} style={{ padding: '8px 12px', borderRadius: 10, border: '1px solid var(--border)', background: 'var(--foreground)', color: 'var(--background)', fontSize: 13, cursor: 'pointer' }}>Confirm</button>
                     <button type="button" onClick={() => setConfirmClearMemory(false)} style={{ padding: '8px 12px', borderRadius: 10, border: '1px solid var(--border)', background: 'transparent', color: 'var(--foreground)', fontSize: 13, cursor: 'pointer' }}>Cancel</button>
                   </div>
                 ) : (
-                  <button type="button" onClick={() => setConfirmClearMemory(true)} disabled={facts.length === 0} style={{ padding: '8px 12px', borderRadius: 10, border: '1px solid var(--border)', background: 'transparent', color: 'var(--foreground)', fontSize: 13, cursor: facts.length === 0 ? 'not-allowed' : 'pointer', opacity: facts.length === 0 ? 0.5 : 1 }}>Clear memory</button>
+                  <button type="button" onClick={() => setConfirmClearMemory(true)} disabled={memBusy} style={{ padding: '8px 12px', borderRadius: 10, border: '1px solid var(--border)', background: 'transparent', color: 'var(--foreground)', fontSize: 13, cursor: memBusy ? 'not-allowed' : 'pointer', opacity: memBusy ? 0.5 : 1 }}>Clear memory</button>
                 )}
               </div>
             </div>

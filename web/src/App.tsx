@@ -491,6 +491,9 @@ interface SidebarProps {
   onOpenCompanion: () => void;
   workspace: { path: string; name: string };
   onPickWorkspace: () => void;
+  authUser: { id: string; email: string; displayName: string } | null;
+  onSignIn: () => void;
+  onSignOut: () => void;
 }
 
 function Sidebar({
@@ -507,6 +510,9 @@ function Sidebar({
   onOpenCompanion,
   workspace,
   onPickWorkspace,
+  authUser,
+  onSignIn,
+  onSignOut,
 }: SidebarProps) {
   if (isCollapsed) {
     return (
@@ -741,25 +747,48 @@ function Sidebar({
       {/* Pinned Footer */}
       <div className="p-3 border-t border-[var(--border-subtle)] flex flex-col gap-2">
         <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-full bg-[#37393b] flex items-center justify-center font-semibold text-sm text-[var(--text-primary)] border border-[#444746]">
-              H
-            </div>
-            <div className="flex flex-col">
-              <span className="text-xs font-medium text-[var(--text-primary)]">HYSA User</span>
-              <span className="text-[10px] text-[var(--text-muted)]">Workspace Active</span>
-            </div>
-          </div>
           <button
-            onClick={onOpenSettings}
-            className="p-2 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-2)] transition-colors"
-            title="Open Settings"
+            onClick={authUser ? onOpenSettings : onSignIn}
+            className="flex items-center gap-2.5 min-w-0 text-left hover:opacity-90 transition-opacity"
+            title={authUser ? 'Account & settings' : 'Sign in'}
           >
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <circle cx="12" cy="12" r="3" />
-              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" />
-            </svg>
+            <div className="w-8 h-8 rounded-full bg-[#37393b] flex items-center justify-center font-semibold text-sm text-[var(--text-primary)] border border-[#444746] flex-shrink-0">
+              {(authUser?.displayName || 'H').slice(0, 1).toUpperCase()}
+            </div>
+            <div className="flex flex-col min-w-0">
+              <span className="text-xs font-medium text-[var(--text-primary)] truncate">{authUser?.displayName || 'Guest'}</span>
+              <span className="text-[10px] text-[var(--text-muted)] truncate">{authUser ? authUser.email : 'Sign in to sync memory'}</span>
+            </div>
           </button>
+          <div className="flex items-center gap-1">
+            {authUser ? (
+              <button
+                onClick={onSignOut}
+                className="p-2 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-2)] transition-colors"
+                title="Sign out"
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+              </button>
+            ) : (
+              <button
+                onClick={onSignIn}
+                className="px-2.5 py-1.5 rounded-lg text-[11px] text-[var(--text-primary)] bg-[var(--surface-2)] hover:bg-[var(--surface-3)] border border-[#37393b] transition-colors"
+                title="Sign in"
+              >
+                Sign in
+              </button>
+            )}
+            <button
+              onClick={onOpenSettings}
+              className="p-2 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-2)] transition-colors"
+              title="Open Settings"
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <circle cx="12" cy="12" r="3" />
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" />
+              </svg>
+            </button>
+          </div>
         </div>
         <a
           href="/api/desktop/download"
@@ -1423,6 +1452,16 @@ function MainChatArea({
   );
 }
 
+// --- Auth helpers ---
+type AuthUser = { id: string; email: string; displayName: string };
+
+async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, { credentials: 'include', headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) }, ...init });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error((data as any)?.error || ('Request failed (' + res.status + ')'));
+  return data as T;
+}
+
 // --- Main App Export ---
 
 export default function App() {
@@ -1440,6 +1479,24 @@ export default function App() {
   const [selectedModel, setSelectedModel] = useState<HysaModel>(
     () => (localStorage.getItem('hysa_selected_model') as HysaModel) || 'hysa-3.5-pro'
   );
+
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [showAuthModal, setShowAuthModal] = useState(false);
+  const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authEmail, setAuthEmail] = useState('');
+  const [authPassword, setAuthPassword] = useState('');
+  const [authName, setAuthName] = useState('');
+
+  useEffect(() => {
+    let mounted = true;
+    apiFetch<{ authenticated: boolean; user: AuthUser | null }>('/api/auth/me')
+      .then(d => { if (!mounted) return; setAuthUser(d.user || null); setAuthReady(true); })
+      .catch(() => { if (!mounted) return; setAuthReady(true); });
+    return () => { mounted = false; };
+  }, []);
   const [yoloMode, setYoloMode] = useState<boolean>(
     () => localStorage.getItem('hysa_yolo_mode') === 'true'
   );
@@ -1447,41 +1504,46 @@ export default function App() {
   // Input state shared for Studio -> Chat prefilling
   const [chatInput, setChatInput] = useState('');
 
-  // Sessions state with localStorage persistence & ghost message sanitization
-  const [sessions, setSessions] = useState<ChatSession[]>(() => {
+  const userId = authUser?.id || 'local';
+  const userScope = userId;
+  const sessionsKey = 'hysa_chats_' + userScope;
+  const currentSessionKey = 'hysa_current_session_id_' + userScope;
+
+  const loadSessionsForScope = useCallback((scopeKey: string): ChatSession[] => {
     try {
-      const saved = localStorage.getItem('hysa_sessions');
+      const saved = localStorage.getItem(scopeKey);
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          const sanitized = parsed.map((s: ChatSession) => {
-            const cleanedMsgs = (s.messages || []).filter(m => {
+          return parsed.map((s: ChatSession) => ({
+            ...s,
+            messages: (s.messages || []).filter(m => {
               if (m?.id === 'init') return false;
               if (isGhostContent(m?.content)) return false;
               return true;
-            });
-            return {
-              ...s,
-              messages: cleanedMsgs,
-            };
-          });
-          return sanitized;
+            }),
+          }));
         }
       }
     } catch {}
-    return [
-      {
-        id: 'session-default',
-        title: 'New Conversation',
-        messages: [],
-        createdAt: Date.now(),
-      },
-    ];
+    return [{ id: 'session-default', title: 'New Conversation', messages: [], createdAt: Date.now() }];
+  }, []);
+
+  // Sessions state with localStorage persistence & ghost message sanitization (scoped per user)
+  const [sessions, setSessions] = useState<ChatSession[]>(() => loadSessionsForScope('hysa_chats_guest'));
+  const [currentSessionId, setCurrentSessionId] = useState<string>(() => {
+    try { return localStorage.getItem('hysa_current_session_id_guest') || 'session-default'; } catch { return 'session-default'; }
   });
 
-  const [currentSessionId, setCurrentSessionId] = useState<string>(() => {
-    return sessions[0]?.id || 'session-default';
-  });
+  // Reload sessions when account changes (prevents cross-account leakage in same browser)
+  useEffect(() => {
+    const next = loadSessionsForScope(sessionsKey);
+    setSessions(next);
+    let nextId = next[0]?.id || 'session-default';
+    try { nextId = localStorage.getItem(currentSessionKey) || nextId; } catch {}
+    if (!next.some(s => s.id === nextId)) nextId = next[0]?.id || 'session-default';
+    setCurrentSessionId(nextId);
+  }, [sessionsKey, currentSessionKey, loadSessionsForScope]);
 
   const [isTyping, setIsTyping] = useState(false);
   
@@ -1503,6 +1565,28 @@ export default function App() {
       });
   }, []);
 
+
+  const openAuth = (mode: 'login' | 'register') => { setAuthMode(mode); setAuthError(null); setShowAuthModal(true); };
+  const closeAuth = () => { if (!authBusy) { setShowAuthModal(false); setAuthError(null); } };
+  const submitAuth = async () => {
+    setAuthBusy(true); setAuthError(null);
+    try {
+      const path = authMode === 'register' ? '/api/auth/register' : '/api/auth/login';
+      const body = authMode === 'register'
+        ? { email: authEmail.trim(), password: authPassword, displayName: authName.trim() }
+        : { email: authEmail.trim(), password: authPassword };
+      const data = await apiFetch<{ ok: boolean; user: AuthUser }>(path, { method: 'POST', body: JSON.stringify(body) });
+      setAuthUser(data.user);
+      setShowAuthModal(false);
+      setAuthPassword('');
+    } catch (e: any) {
+      setAuthError(e?.message || 'Authentication failed');
+    } finally { setAuthBusy(false); }
+  };
+  const logout = async () => {
+    try { await apiFetch('/api/auth/logout', { method: 'POST', body: JSON.stringify({}) }); } catch {}
+    setAuthUser(null);
+  };
   const handlePickWorkspace = useCallback(async () => {
     try {
       const desktopApi = (window as any).hysaDesktop;
@@ -1536,12 +1620,13 @@ export default function App() {
     }
   }, []);
 
-  // Sync sessions to localStorage
+  // Sync sessions to localStorage (scoped per user)
   useEffect(() => {
     try {
-      localStorage.setItem('hysa_sessions', JSON.stringify(sessions));
+      localStorage.setItem(sessionsKey, JSON.stringify(sessions));
+      localStorage.setItem(currentSessionKey, currentSessionId);
     } catch {}
-  }, [sessions]);
+  }, [sessions, sessionsKey, currentSessionKey, currentSessionId]);
 
   // Model selection persistence
   useEffect(() => {
@@ -1823,6 +1908,7 @@ export default function App() {
     try {
       const res = await fetch('/api/chat/stream', {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           messages: updatedMessages.map(m => ({ role: m.role, content: m.content })),
@@ -2080,6 +2166,9 @@ export default function App() {
           onOpenCompanion={navigateToCompanion}
           workspace={workspace}
           onPickWorkspace={handlePickWorkspace}
+          authUser={authUser}
+          onSignIn={() => openAuth('login')}
+          onSignOut={logout}
         />
 
         {/* Main Content Area */}
@@ -2120,11 +2209,58 @@ export default function App() {
           setTheme={setTheme}
           onClose={() => setIsSettingsOpen(false)}
           onClearAllChats={() => {
-            localStorage.removeItem('hysa_sessions');
-            localStorage.removeItem('hysa_current_session_id');
-            window.location.reload();
+            localStorage.removeItem(sessionsKey);
+            localStorage.removeItem(currentSessionKey);
+            const fresh = [{ id: 'session-default', title: 'New Conversation', messages: [], createdAt: Date.now() }];
+            setSessions(fresh);
+            setCurrentSessionId('session-default');
           }}
         />
+      )}
+
+      {showAuthModal && (
+        <div style={{ position: 'fixed', inset: 0, zIndex: 60, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,0.45)', padding: 16 }} onClick={closeAuth}>
+          <div style={{ width: '100%', maxWidth: 420, background: 'var(--background)', color: 'var(--foreground)', border: '1px solid var(--border)', borderRadius: 18, boxShadow: '0 20px 60px rgba(0,0,0,0.25)', padding: 24 }} onClick={e => e.stopPropagation()}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 16 }}>
+              <div>
+                <h2 style={{ margin: 0, fontSize: 18, fontWeight: 600 }}>{authMode === 'register' ? 'Create account' : 'Sign in'}</h2>
+                <p style={{ margin: '6px 0 0', fontSize: 12, color: 'var(--muted-foreground)' }}>{authMode === 'register' ? 'Your memory and chats stay private to this account.' : 'Sign in to keep your memory and chats on this account.'}</p>
+              </div>
+              <button onClick={closeAuth} style={{ background: 'transparent', border: 'none', color: 'var(--muted-foreground)', cursor: 'pointer', padding: 4, fontSize: 18, lineHeight: 1 }}>?</button>
+            </div>
+
+            <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
+              <button onClick={() => setAuthMode('login')} style={{ flex: 1, padding: '9px 10px', borderRadius: 10, border: '1px solid var(--border)', background: authMode === 'login' ? 'var(--accent)' : 'transparent', color: 'var(--foreground)', cursor: 'pointer', fontSize: 13 }}>Sign in</button>
+              <button onClick={() => setAuthMode('register')} style={{ flex: 1, padding: '9px 10px', borderRadius: 10, border: '1px solid var(--border)', background: authMode === 'register' ? 'var(--accent)' : 'transparent', color: 'var(--foreground)', cursor: 'pointer', fontSize: 13 }}>Sign up</button>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {authMode === 'register' && (
+                <label style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12, color: 'var(--muted-foreground)' }}>
+                  Display name
+                  <input value={authName} onChange={e => setAuthName(e.target.value)} placeholder="Your name" style={{ background: 'var(--background)', color: 'var(--foreground)', border: '1px solid var(--border)', borderRadius: 10, padding: '10px 12px', fontSize: 13, outline: 'none' }} />
+                </label>
+              )}
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12, color: 'var(--muted-foreground)' }}>
+                Email
+                <input type="email" value={authEmail} onChange={e => setAuthEmail(e.target.value)} placeholder="you@example.com" style={{ background: 'var(--background)', color: 'var(--foreground)', border: '1px solid var(--border)', borderRadius: 10, padding: '10px 12px', fontSize: 13, outline: 'none' }} />
+              </label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12, color: 'var(--muted-foreground)' }}>
+                Password
+                <input type="password" value={authPassword} onChange={e => setAuthPassword(e.target.value)} placeholder={authMode === 'register' ? 'At least 8 characters' : 'Your password'} style={{ background: 'var(--background)', color: 'var(--foreground)', border: '1px solid var(--border)', borderRadius: 10, padding: '10px 12px', fontSize: 13, outline: 'none' }} />
+              </label>
+            </div>
+
+            {authError && <div style={{ marginTop: 12, fontSize: 12, color: '#dc2626' }}>{authError}</div>}
+
+            <div style={{ display: 'flex', gap: 10, marginTop: 18, justifyContent: 'flex-end' }}>
+              <button onClick={closeAuth} disabled={authBusy} style={{ padding: '9px 14px', borderRadius: 10, border: '1px solid var(--border)', background: 'transparent', color: 'var(--foreground)', fontSize: 13, cursor: 'pointer' }}>Cancel</button>
+              <button onClick={() => void submitAuth()} disabled={authBusy || !authEmail.trim() || !authPassword} style={{ padding: '9px 14px', borderRadius: 10, border: '1px solid var(--foreground)', background: 'var(--foreground)', color: 'var(--background)', fontSize: 13, cursor: 'pointer', opacity: (authBusy || !authEmail.trim() || !authPassword) ? 0.6 : 1 }}>
+                {authBusy ? 'Please wait?' : (authMode === 'register' ? 'Create account' : 'Sign in')}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
       </div>
     </ErrorBoundary>

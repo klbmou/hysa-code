@@ -76,8 +76,8 @@ export function decideProjectMode(
   console.log(`[ProjectMode] input="${trimmed}" taskKind=${taskKind} workspaceLoaded=${workspaceLoaded} hasEnglishKeywords=${hasEnglish} hasArabicKeywords=${hasArabic}`);
 
   // Simple chat with no project keywords → not project mode
-  if (taskKind === 'simple_chat' && !PROJECT_MODE_KEYWORDS.test(trimmed) && !hasArabicProjectKeywords(trimmed)) {
-    return { projectMode: false, reason: 'Simple chat with no project keywords' };
+  if ((taskKind === 'simple_chat' || taskKind === 'general_qa') && !PROJECT_MODE_KEYWORDS.test(trimmed) && !hasArabicProjectKeywords(trimmed)) {
+    return { projectMode: false, reason: 'Simple/general chat with no project keywords' };
   }
 
   // Explicit web search command → not project mode
