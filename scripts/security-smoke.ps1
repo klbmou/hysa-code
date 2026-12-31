@@ -201,6 +201,25 @@ try {
   $localHasDetail = $hMin -and ($hMin.PSObject.Properties.Name -contains 'uptime')
   Write-Result "health detail hidden from proxied caller, local keeps detail" $(if (-not $leak -and ($r.Status -in 200,401) -and $localHasDetail) { 'OK' } else { 'FAIL' }) "proxied=$($r.Status) leak=$leak localDetail=$localHasDetail"
 
+  Write-Host "`n--- Auth / memory isolation ---" -ForegroundColor Yellow
+  $r = Invoke-Checked -Uri "$codingBase/api/auth/me"
+  Write-Result "GET /api/auth/me unauth returns authenticated=false" $(if ($r.Status -eq 200 -and $r.Body -match '"authenticated":false') { 'OK' } else { 'FAIL' }) "got $($r.Status) body=$($r.Body)"
+
+  $r = Invoke-Checked -Uri "$codingBase/api/memory" -Headers @{ 'X-Forwarded-For' = '6.6.6.6' }
+  Write-Result "GET /api/memory proxied unauth -> 401" $(if ($r.Status -eq 401) { 'OK' } else { 'FAIL' }) "got $($r.Status)"
+
+  $r = Invoke-Checked -Uri "$codingBase/api/preferences/someone" -Headers @{ 'X-Forwarded-For' = '6.6.6.6' }
+  Write-Result "GET /api/preferences/:id proxied unauth -> 401" $(if ($r.Status -eq 401) { 'OK' } else { 'FAIL' }) "got $($r.Status)"
+
+  $r = Invoke-Checked -Uri "$codingBase/api/preferences/../evil" -Headers @{ 'X-Forwarded-For' = '6.6.6.6' }
+  Write-Result "preferences traversal/proxied rejected (401/403/404)" $(if ($r.Status -in 400,401,403,404) { 'OK' } else { 'FAIL' }) "got $($r.Status)"
+
+  $r = Invoke-Checked -Uri "$codingBase/api/auth/login" -Method POST -Body '{"email":"a@b.com","password":"password-123"}' -Headers @{ 'Content-Type' = 'text/plain' }
+  Write-Result "auth login requires application/json (415)" $(if ($r.Status -eq 415) { 'OK' } else { 'FAIL' }) "got $($r.Status)"
+
+  $r = Invoke-Checked -Uri "$codingBase/api/memory" -Method DELETE
+  Write-Result "DELETE /api/memory without json/proper auth rejected (401/415)" $(if ($r.Status -in 401,415) { 'OK' } else { 'FAIL' }) "got $($r.Status)"
+
   Write-Host "`n--- Public server: Nagham only ---" -ForegroundColor Yellow
 
   $r = Invoke-Checked -Uri "$publicBase/api/health"
