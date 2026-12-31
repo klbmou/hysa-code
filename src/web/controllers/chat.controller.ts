@@ -49,9 +49,56 @@ import {
 import type { HysaModelConfig } from '../../server/modelRouter.js';
 import { normalizeCognitiveMode, shouldIntercept, dispatchCognitivePipeline } from '../../ai/router.js';
 import { enhanceCodeOutput } from '../../ai/enhancer.js';
+import { loadUserMemory, mergeUserMemoryFacts, buildMemorySystemNote, extractMemoryFactsHeuristic } from '../../auth/user-memory.js';
+import type { Request } from 'express';
 export { UNIVERSAL_SOVEREIGN_PERSONA };
 
 export const LOG = '[HYSA Chat]';
+
+function getWebUser(req: any): { id: string; displayName: string } | undefined {
+  const u = (req as any)?.user;
+  if (u && typeof u.id === 'string') return { id: u.id, displayName: String(u.displayName || '') };
+  return undefined;
+}
+
+function resolveWebDisplayName(req: any, configUserName?: string): string | undefined {
+  const web = getWebUser(req);
+  if (web) return web.displayName || undefined;
+  // No authenticated web user: do not leak server owner's configured name to guests/web callers.
+  return undefined;
+}
+
+function getWebMemoryNote(req: any): string | undefined {
+  const web = getWebUser(req);
+  if (!web) return undefined;
+  try {
+    const mem = loadUserMemory(web.id);
+    return buildMemorySystemNote(web.displayName, mem);
+  } catch {
+    return undefined;
+  }
+}
+
+function appendMemoryNote(prompt: string, note: string | undefined): string {
+  if (!note) return prompt;
+  return prompt + '\n\n' + note;
+}
+
+function scheduleMemoryLearn(userId: string | undefined, enabled: boolean, userMessage: string, assistantReply: string): void {
+  if (!userId || !enabled) return;
+  const msg = (userMessage || '').trim();
+  const reply = (assistantReply || '').trim();
+  if (!msg || !reply) return;
+  setTimeout(() => {
+    try {
+      const extracted = extractMemoryFactsHeuristic(msg, reply);
+      mergeUserMemoryFacts(userId, extracted.facts, extracted.recentTopic);
+    } catch {
+      // fail silently (never break chat)
+    }
+  }, 0);
+}
+
 let apiRequestCounter = 0;
 
 // ── Real-time activity stream (step progression) ───────────────────────────
@@ -1094,14 +1141,14 @@ async function _handleChatStreamInternal(
         const visionMsgs = buildVisionMessages(req.messages, req.attachments!);
         const fbProjectInfo = getProjectInfo(workingDir);
         const fbSysPrompt = isNagham
-          ? buildNaghamSystemPrompt({ userName: config.userName })
+          ? buildNaghamSystemPrompt({ userName: resolveWebDisplayName(req, config.userName) })
           : buildSystemPrompt({
             type: fbProjectInfo.type,
             entryPoints: fbProjectInfo.entryPoints,
             configFiles: fbProjectInfo.configFiles,
             fileCount: fbProjectInfo.fileCount,
             tree: fbProjectInfo.tree.length < 3000 ? fbProjectInfo.tree : fbProjectInfo.tree.slice(0, 3000) + '\n... (truncated)',
-          }, config.agentMode || 'chat', false, prov, config.promptMode || 'auto', config.userName);
+          }, config.agentMode || 'chat', false, prov, config.promptMode || 'auto', resolveWebDisplayName(req, config.userName));
 
         const fbMessages: any[] = visionMsgs.map(m => ({
           role: m.role as 'user' | 'assistant',
@@ -1298,7 +1345,7 @@ ${contextMap}
           configFiles: useProjectCtx ? projectInfo.configFiles : [],
           fileCount: projectInfo.fileCount,
           tree: useProjectCtx && projectInfo.tree.length < 3000 ? projectInfo.tree : '',
-        }, config.agentMode || 'chat', lightActive, prov, resolvedMode, config.userName);
+        }, config.agentMode || 'chat', lightActive, prov, resolvedMode, resolveWebDisplayName(req, config.userName));
       const pipelineSystem = withUniversalKnowledge(applyModelDirective(injectWorkspaceMemory(pipelineBase), hysaModel), capContent);
       activity.done('KNOWLEDGE_FETCH');
       try {
@@ -1390,10 +1437,11 @@ ${contextMap}
     }
 
     let perQueryPrompt: string;
-    if (isNagham) {
+    const memoryNote = getWebMemoryNote(req);
+  if (isNagham) {
       activity.start('KNOWLEDGE_FETCH');
       perQueryPrompt = buildNaghamSystemPrompt({
-        userName: config.userName,
+        userName: resolveWebDisplayName(req, config.userName),
         workspace: useProjectCtx ? {
           type: projectInfo.type,
           fileCount: projectInfo.fileCount,
@@ -1404,7 +1452,7 @@ ${contextMap}
     } else if (taskKind === 'simple_chat' || simpleMode) {
       const resolvedMode = resolvePromptMode(config.promptMode || 'auto', config.currentProvider, true);
       perQueryPrompt = applyModelDirective(
-        buildSystemPrompt(undefined, config.agentMode || 'chat', false, config.currentProvider, resolvedMode, config.userName),
+        buildSystemPrompt(undefined, config.agentMode || 'chat', false, config.currentProvider, resolvedMode, resolveWebDisplayName(req, config.userName)),
         hysaModel,
       );
     } else {
@@ -1417,7 +1465,7 @@ ${contextMap}
         configFiles: useProjectCtx ? projectInfo.configFiles : [],
         fileCount: projectInfo.fileCount,
         tree: useProjectCtx && projectInfo.tree.length < 3000 ? projectInfo.tree : '',
-      }, config.agentMode || 'chat', lightActive, config.currentProvider, resolvedMode, config.userName);
+      }, config.agentMode || 'chat', lightActive, config.currentProvider, resolvedMode, resolveWebDisplayName(req, config.userName));
       perQueryPrompt = withUniversalKnowledge(injectWorkspaceMemory(basePrompt), streamLastContent);
       activity.done('KNOWLEDGE_FETCH');
     }
@@ -2224,14 +2272,14 @@ async function _handleChatInternal(req: ChatRequest): Promise<ChatResult> {
         const visionMsgs = buildVisionMessages(req.messages, req.attachments!);
         const fbProjectInfo = getProjectInfo(workingDir);
         const fbSysPrompt = isNagham
-          ? buildNaghamSystemPrompt({ userName: config.userName })
+          ? buildNaghamSystemPrompt({ userName: resolveWebDisplayName(req, config.userName) })
           : buildSystemPrompt({
             type: fbProjectInfo.type,
             entryPoints: fbProjectInfo.entryPoints,
             configFiles: fbProjectInfo.configFiles,
             fileCount: fbProjectInfo.fileCount,
             tree: fbProjectInfo.tree.length < 3000 ? fbProjectInfo.tree : fbProjectInfo.tree.slice(0, 3000) + '\n... (truncated)',
-          }, config.agentMode || 'chat', false, prov, config.promptMode || 'auto', config.userName);
+          }, config.agentMode || 'chat', false, prov, config.promptMode || 'auto', resolveWebDisplayName(req, config.userName));
 
         const fbMessages: any[] = visionMsgs.map(m => ({
           role: m.role as 'user' | 'assistant',
@@ -2343,7 +2391,7 @@ async function _handleChatInternal(req: ChatRequest): Promise<ChatResult> {
       configFiles: projectInfo.configFiles,
       fileCount: projectInfo.fileCount,
       tree: projectInfo.tree.length < 3000 ? projectInfo.tree : projectInfo.tree.slice(0, 3000) + '\n... (truncated)',
-    }, config.agentMode || 'chat', lightActive, config.currentProvider, config.promptMode || 'auto', config.userName);
+    }, config.agentMode || 'chat', lightActive, config.currentProvider, config.promptMode || 'auto', resolveWebDisplayName(req, config.userName));
 
     const messages: any[] = visionMessages.map(m => ({
       role: m.role as 'user' | 'assistant',
@@ -2401,7 +2449,7 @@ async function _handleChatInternal(req: ChatRequest): Promise<ChatResult> {
     let perQueryPrompt: string;
     if (isNagham) {
       perQueryPrompt = buildNaghamSystemPrompt({
-        userName: config.userName,
+        userName: resolveWebDisplayName(req, config.userName),
         workspace: useProjectCtx ? {
           type: projectInfo.type,
           fileCount: projectInfo.fileCount,
@@ -2418,7 +2466,7 @@ async function _handleChatInternal(req: ChatRequest): Promise<ChatResult> {
         configFiles: useProjectCtx ? projectInfo.configFiles : [],
         fileCount: projectInfo.fileCount,
         tree: useProjectCtx && projectInfo.tree.length < 3000 ? projectInfo.tree : '',
-      }, config.agentMode || 'chat', lightActive, config.currentProvider, resolvedMode, config.userName);
+      }, config.agentMode || 'chat', lightActive, config.currentProvider, resolvedMode, resolveWebDisplayName(req, config.userName));
       perQueryPrompt = withUniversalKnowledge(injectWorkspaceMemory(perQueryPromptBase), lastUserMsg);
     }
 
@@ -2757,6 +2805,8 @@ export { getVisionFallbackCandidates, getVisionFallbackErrorMessage, sanitizeMes
 
 export async function handleChat(req: ChatRequest): Promise<ChatResult> {
   const session = getOrCreateWebSession(req.sessionId);
+  const webUser = getWebUser(req);
+  const webMem = webUser ? loadUserMemory(webUser.id) : undefined;
   const result = await _handleChatInternal(req);
   
   if (result.message && !result.error) {
@@ -2771,6 +2821,9 @@ export async function handleChat(req: ChatRequest): Promise<ChatResult> {
       isStreaming: false,
       toolResultCount: result.toolCalls?.length || 0
     });
+    const lastUser = [...(req.messages || [])].reverse().find(m => m.role === 'user');
+    const lastUserText = typeof lastUser?.content === 'string' ? lastUser.content : '';
+    scheduleMemoryLearn(webUser?.id, webMem?.enabled === true, lastUserText, String(result.message));
   }
   
   result.sessionId = session.sessionId;
@@ -2786,6 +2839,8 @@ export async function handleChatStream(
 ): Promise<void> {
   const session = getOrCreateWebSession(req.sessionId);
   const activeModel = resolveHysaModel(req.model);
+  const webUser = getWebUser(req);
+  const webMem = webUser ? loadUserMemory(webUser.id) : undefined;
   const interceptedWrite = (event: string) => {
     if (event.startsWith('data: ')) {
       try {
@@ -2806,6 +2861,9 @@ export async function handleChatStream(
                 isStreaming: true,
                 toolResultCount: parsed.toolCalls?.length || 0
              });
+             const lastUser = [...(req.messages || [])].reverse().find(m => m.role === 'user');
+             const lastUserText = typeof lastUser?.content === 'string' ? lastUser.content : '';
+             scheduleMemoryLearn(webUser?.id, webMem?.enabled === true, lastUserText, String(parsed.fullText));
           }
           writeEvent("data: " + JSON.stringify(parsed) + "\n\n");
           return;

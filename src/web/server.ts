@@ -22,6 +22,9 @@ import { handleTranscribe } from './controllers/transcribe.controller.js';
 import { getStatus, getConfig, getSystemResources, generateContextMap, updateConfig, getYoloStatus, setYoloStatus, getFallbackStatus } from './controllers/system.controller.js';
 import { getProjectTree, getFileContent, saveFile, getFilePreview } from './controllers/files.controller.js';
 import { loadPreferences, savePreferences } from './preferences.js';
+import { registerAuthRoutes } from './middleware/auth.js';
+import type { AuthRequest } from './middleware/auth.js';
+import { loadUserMemory, clearUserMemory, setUserMemoryEnabled } from '../auth/user-memory.js';
 import { searchWeb, formatSearchResults, getSearchDiagnostics } from '../tools/web-search.js';
 import { RateLimiter } from './rate-limiter.js';
 import { securityHeaders, getClientIP, createOriginGuard, createPublicAccessGuard, createEndpointBlocker, rateLimitResponse, createCorsMiddleware, createHostGuard, createLocalOnlyGuard, isLocalRequest, assertStartupSecurityConfig } from './security.js';
@@ -207,367 +210,64 @@ export async function startWebServer(port = 8787, host?: string): Promise<void> 
   });
 
   // ── User Preferences ─────────────────────────────────────────────
-  app.get('/api/preferences/:userId', (req, res) => {
+  // ?? User Preferences (scoped to authenticated user) ?????????????????????
+  const requireSelf = (req: AuthRequest, res: express.Response): string | null => {
+    const uid = String(req.params.userId || '');
+    // Authenticated: strictly own id only.
+    if (req.user) {
+      if (uid !== req.user.id) { res.status(403).json({ error: 'Forbidden' }); return null; }
+      return uid;
+    }
+    // Unauthenticated local-dev mode: allow only the stable 'local' scope.
+    if (uid === 'local') return uid;
+    res.status(401).json({ error: 'Authentication required' });
+    return null;
+  };
+
+  app.get('/api/preferences/:userId', (req: AuthRequest, res) => {
     try {
-      const prefs = loadPreferences(req.params.userId);
-      res.json(prefs);
+      const uid = requireSelf(req, res); if (!uid) return;
+      res.json(loadPreferences(uid));
     } catch (err: unknown) {
       res.status(500).json({ error: (err as Error).message });
     }
   });
 
-  app.post('/api/preferences/:userId', (req, res) => {
+  app.post('/api/preferences/:userId', (req: AuthRequest, res) => {
     try {
-      const prefs = savePreferences(req.params.userId, req.body);
-      res.json(prefs);
-    } catch (err: unknown) {
-      res.status(400).json({ error: (err as Error).message });
-    }
-  });
-
-  app.put('/api/preferences/:userId', (req, res) => {
-    try {
-      const prefs = savePreferences(req.params.userId, req.body);
-      res.json(prefs);
-    } catch (err: unknown) {
-      res.status(400).json({ error: (err as Error).message });
-    }
-  });
-
-  app.get('/api/project/tree', (_req, res) => {
-    try {
-      res.json(getProjectTree());
+      const uid = requireSelf(req, res); if (!uid) return;
+      res.json(savePreferences(uid, req.body));
     } catch (err: unknown) {
       res.status(500).json({ error: (err as Error).message });
     }
   });
 
-  app.get('/api/file', (req, res) => {
-    const filePath = req.query.path as string;
-    if (!filePath) return res.status(400).json({ error: 'Missing path parameter' });
-    const result = getFileContent(filePath);
-    if (result.content === null) {
-      return res.status(404).json({ error: result.error || 'File not found' });
-    }
-    res.json({ content: result.content });
-  });
-
-  app.post('/api/file/save', (req, res) => {
-    const { path, content } = req.body as { path: string; content: string };
-    if (!path) return res.status(400).json({ error: 'Missing path' });
-    const result = saveFile(path, content);
-    if (!result.success) {
-      return res.status(400).json({ error: result.error });
-    }
-    res.json({ success: true, diff: result.diff });
-  });
-
-  app.post('/api/file/preview', (req, res) => {
-    const { path, content } = req.body as { path: string; content: string };
-    if (!path) return res.status(400).json({ error: 'Missing path' });
-    const diff = getFilePreview(path, content);
-    res.json({ diff });
-  });
-
-  app.post('/api/chat', rateLimitRoute(chatLimiter, '/api/chat'), async (req, res) => {
+  app.put('/api/preferences/:userId', (req: AuthRequest, res) => {
     try {
-      const result = await handleChat(req.body);
-      res.json(result);
+      const uid = requireSelf(req, res); if (!uid) return;
+      res.json(savePreferences(uid, req.body));
     } catch (err: unknown) {
-      const e = err as Error;
-      res.status(500).json({ error: e.message });
+      res.status(500).json({ error: (err as Error).message });
     }
   });
 
-  app.post('/api/chat/fix-error', (req, res) => {
-    res.setHeader('Content-Type', 'text/event-stream');
-    res.setHeader('Cache-Control', 'no-cache');
-    res.setHeader('Connection', 'keep-alive');
-    handleErrorFix(req, (event: any) => res.write(event));
+  // ?? Per-user memory (strictly scoped) ???????????????????????????????????
+  // Authenticated users: own id only. Unauthenticated: local-dev "local" scope (isolated).
+  const memoryUserId = (req: AuthRequest): string => (req.user ? req.user.id : 'local');
+
+  app.get('/api/memory', (req: AuthRequest, res) => {
+    res.json(loadUserMemory(memoryUserId(req)));
   });
 
-  app.post('/api/git/generate-commit', generateCommitMessage);
-
-  app.post('/api/transcribe', rateLimitRoute(transcribeLimiter, '/api/transcribe'), async (req, res) => {
-    const result = await handleTranscribe(req.body);
-    res.status(result.status).json(result.body);
+  app.patch('/api/memory', (req: AuthRequest, res) => {
+    const body = (req.body || {}) as { enabled?: boolean };
+    const uid = memoryUserId(req);
+    if (typeof body.enabled === 'boolean') return res.json(setUserMemoryEnabled(uid, body.enabled));
+    res.json(loadUserMemory(uid));
   });
 
-  app.post('/api/chat/stream', rateLimitRoute(chatLimiter, '/api/chat/stream'), async (req, res) => {
-    res.setHeader('Content-Type', 'text/event-stream');
-    res.setHeader('Cache-Control', 'no-cache');
-    res.setHeader('Connection', 'keep-alive');
-    res.flushHeaders();
-
-    const writeEvent = (event: string) => {
-      try { res.write(event); } catch { /* client disconnected */ }
-    };
-
-    await handleChatStream(req.body, writeEvent);
-    res.end();
-  });
-
-  app.post('/api/chat/continue', rateLimitRoute(chatLimiter, '/api/chat/continue'), async (req, res) => {
-    try {
-      const { messages, toolCalls, toolResults } = req.body as { messages: { role: string; content: string }[]; toolCalls: { type: string; params: Record<string, string> }[]; toolResults: string[] };
-      if (!messages || !toolCalls || !toolResults) {
-        return res.status(400).json({ error: 'Missing messages, toolCalls, or toolResults' });
-      }
-      const result = await continueChat(messages, toolCalls, toolResults);
-      res.json(result);
-    } catch (err: unknown) {
-      const e = err as Error;
-      res.status(500).json({ error: e.message });
-    }
-  });
-
-  // ── Agent Action Resolution ─────────────────────────
-  app.post('/api/agent/resolve-action', async (req, res) => {
-    try {
-      const { actionId, approved } = req.body as { actionId: string; approved: boolean };
-      if (!actionId || typeof approved !== 'boolean') {
-        return res.status(400).json({ ok: false, error: 'Missing actionId or approved flag' });
-      }
-
-      const { resolvePendingAction } = await import('./action-resolver.js');
-      const result = resolvePendingAction(actionId, approved);
-      if (!result.ok) {
-        return res.status(404).json({ ok: false, error: result.error });
-      }
-
-      res.json({ ok: true, actionId, approved, status: result.action?.status });
-    } catch (err: unknown) {
-      const e = err as Error;
-      res.status(500).json({ ok: false, error: e.message });
-    }
-  });
-
-  app.get('/api/agent/pending-actions', async (_req, res) => {
-    try {
-      const { listPendingActions } = await import('./action-resolver.js');
-      res.json({ ok: true, actions: listPendingActions() });
-    } catch (err: unknown) {
-      const e = err as Error;
-      res.status(500).json({ ok: false, error: e.message });
-    }
-  });
-
-  // ── Agent Tool Plan / Execute / Multi-step ─────────────────────
-  app.post('/api/agent/plan-tools', async (req, res) => {
-    try {
-      const { handlePlanTools } = await import('./agent-api.js');
-      const result = handlePlanTools(req.body);
-      res.json({ ok: true, ...result });
-    } catch (err: unknown) {
-      const e = err as Error;
-      res.status(400).json({ ok: false, error: e.message });
-    }
-  });
-
-  app.post('/api/agent/execute-tools', async (req, res) => {
-    try {
-      const { handleExecuteTools } = await import('./agent-api.js');
-      const result = await handleExecuteTools(req.body);
-      res.json({ ok: true, ...result });
-    } catch (err: unknown) {
-      const e = err as Error;
-      res.status(400).json({ ok: false, error: e.message });
-    }
-  });
-
-  app.post('/api/agent/multi-step', async (req, res) => {
-    try {
-      const { handleMultiStep } = await import('./agent-api.js');
-      const result = await handleMultiStep(req.body);
-      res.json({ ok: true, ...result });
-    } catch (err: unknown) {
-      const e = err as Error;
-      res.status(400).json({ ok: false, error: e.message });
-    }
-  });
-
-  // ── Workspace Management Endpoints ─────────────────
-  app.get('/api/workspace/current', async (_req, res) => {
-    try {
-      const { getWorkspaceInfo } = await import('./workspace.js');
-      res.json(getWorkspaceInfo());
-    } catch (err: unknown) {
-      const e = err as Error;
-      res.status(500).json({ ok: false, error: e.message });
-    }
-  });
-
-  app.get('/api/workspace/select', async (_req, res) => {
-    try {
-      const { getWorkspaceInfo } = await import('./workspace.js');
-      res.json(getWorkspaceInfo());
-    } catch (err: unknown) {
-      const e = err as Error;
-      res.status(500).json({ ok: false, error: e.message });
-    }
-  });
-
-  app.post('/api/workspace/select', async (_req, res) => {
-    try {
-      const { pickFolderNative, setActiveWorkspaceRoot, getWorkspaceInfo } = await import('./workspace.js');
-      const folder = await pickFolderNative();
-      if (!folder) {
-        return res.json({ cancelled: true, ...getWorkspaceInfo() });
-      }
-      const switchResult = setActiveWorkspaceRoot(folder);
-      if (!switchResult.ok) {
-        return res.status(400).json({ ok: false, error: switchResult.error });
-      }
-      res.json({ ok: true, changed: true, path: switchResult.path, name: switchResult.name });
-    } catch (err: unknown) {
-      const e = err as Error;
-      res.status(500).json({ ok: false, error: e.message });
-    }
-  });
-
-  app.post('/api/workspace/pick-folder', async (_req, res) => {
-    try {
-      const { pickFolderNative, setActiveWorkspaceRoot, getWorkspaceInfo } = await import('./workspace.js');
-      const folder = await pickFolderNative();
-      if (!folder) {
-        return res.json({ cancelled: true, ...getWorkspaceInfo() });
-      }
-      const switchResult = setActiveWorkspaceRoot(folder);
-      if (!switchResult.ok) {
-        return res.status(400).json({ ok: false, error: switchResult.error });
-      }
-      res.json({ ok: true, changed: true, path: switchResult.path, name: switchResult.name });
-    } catch (err: unknown) {
-      const e = err as Error;
-      res.status(500).json({ ok: false, error: e.message });
-    }
-  });
-
-  app.post('/api/workspace/set-folder', async (req, res) => {
-    try {
-      const { path } = req.body as { path: string };
-      if (!path) return res.status(400).json({ ok: false, error: 'Missing path parameter' });
-      const { setActiveWorkspaceRoot } = await import('./workspace.js');
-      const switchResult = setActiveWorkspaceRoot(path);
-      if (!switchResult.ok) {
-        return res.status(400).json({ ok: false, error: switchResult.error });
-      }
-      res.json(switchResult);
-    } catch (err: unknown) {
-      const e = err as Error;
-      res.status(500).json({ ok: false, error: e.message });
-    }
-  });
-
-  // ── Desktop Executable Endpoints ────────────────────
-  app.get('/api/desktop/status', async (_req, res) => {
-    try {
-      const { getDesktopBinaryInfo } = await import('./desktop.js');
-      const info = getDesktopBinaryInfo();
-      if (!info.ready) {
-        return res.status(404).json(info);
-      }
-      res.json(info);
-    } catch (err: unknown) {
-      const e = err as Error;
-      res.status(500).json({ ready: false, error: e.message });
-    }
-  });
-
-  app.get('/api/desktop/download', async (_req, res) => {
-    try {
-      const { getDesktopBinaryPath } = await import('./desktop.js');
-      const exePath = getDesktopBinaryPath();
-      if (!exePath) {
-        return res.status(404).json({ error: 'HYSA.exe not found on server disk.' });
-      }
-      res.download(exePath, 'HYSA.exe', (err) => {
-        if (err && !res.headersSent) {
-          res.status(500).json({ error: 'Failed to stream desktop executable' });
-        }
-      });
-    } catch (err: unknown) {
-      const e = err as Error;
-      if (!res.headersSent) {
-        res.status(500).json({ error: e.message });
-      }
-    }
-  });
-
-  app.post('/api/run', createEndpointBlocker({ envVar: 'HYSA_ENABLE_DANGEROUS_WEB_ACTIONS', label: 'dangerous' }), async (req, res) => {
-    const { command } = req.body as { command: string };
-    if (!command) return res.status(400).json({ error: 'Missing command' });
-    try {
-      const { getActiveWorkspaceRoot } = await import('./workspace.js');
-      // Route through the same classifier/approval pipeline as the run_command tool.
-      const toolResult = await runCommandTool.run(
-        { command },
-        { cwd: getActiveWorkspaceRoot(), approved: true, source: 'web' },
-      );
-      if (!toolResult.ok) {
-        return res.status(403).json({ stdout: '', stderr: toolResult.error || 'Command blocked', error: toolResult.error || 'Command blocked' });
-      }
-      const output = toolResult.output as { stdout?: string; stderr?: string } | undefined;
-      res.json({ stdout: (output?.stdout || '').trim(), stderr: (output?.stderr || '').trim() });
-    } catch {
-      res.status(500).json({ stdout: '', stderr: 'Command failed', error: 'Command failed' });
-    }
-  });
-
-  app.get('/api/yolo', createEndpointBlocker({ envVar: 'HYSA_ENABLE_DANGEROUS_WEB_ACTIONS', label: 'dangerous' }), (_req, res) => {
-    res.json(getYoloStatus());
-  });
-
-  app.post('/api/yolo', createEndpointBlocker({ envVar: 'HYSA_ENABLE_DANGEROUS_WEB_ACTIONS', label: 'dangerous' }), (req, res) => {
-    const { enabled } = req.body as { enabled: boolean };
-    res.json(setYoloStatus(enabled));
-  });
-
-  // Image generation goes through 9Router only. One image at a time: the
-  // upstream call can take tens of seconds and a local machine must not be
-  // exhausted by parallel generations.
-  let imageInFlight = false;
-  app.get('/api/image/status', async (_req, res) => {
-    try {
-      const status = await getImageStatus();
-      res.json({ available: status.available, reason: status.reason, model: status.model });
-    } catch {
-      res.json({ available: false, reason: 'حالة الصور غير متاحة الآن.' });
-    }
-  });
-
-  app.post('/api/image/generate', rateLimitRoute(imageLimiter, '/api/image/generate'), async (req, res) => {
-    if (imageInFlight) {
-      return res.status(429).json({ ok: false, error: 'IMAGE_BUSY', message: 'صورة واحدة في كل مرة. انتظر قليلًا.' });
-    }
-    const { prompt } = req.body as { prompt: string };
-    if (!prompt) return res.status(400).json({ ok: false, error: 'الطلب فارغ. اكتب وصف الصورة.' });
-    imageInFlight = true;
-    try {
-      const result = await generateImage(prompt);
-      const status = result.imageUrl ? 200 : result.code === 'IMAGE_RATE_LIMITED' ? 429 : 503;
-      res.status(status).json(result);
-    } catch {
-      res.status(500).json({ ok: false, error: 'تعذّر إنشاء الصورة الآن. جرّب مرة أخرى.' });
-    } finally {
-      imageInFlight = false;
-    }
-  });
-
-  app.get('/api/debug/image', createEndpointBlocker({ envVar: 'HYSA_ENABLE_DEBUG_API', label: 'debug' }), async (_req, res) => {
-    const status = await getImageStatus();
-    res.json({ ok: status.available, backend: '9Router', available: status.available, model: status.model, reason: status.reason });
-  });
-
-  app.get('/api/debug/search', createEndpointBlocker({ envVar: 'HYSA_ENABLE_DEBUG_API', label: 'debug' }), async (req, res) => {
-    try {
-      const q = (req.query.q as string) || 'test';
-      const diag = getSearchDiagnostics();
-      const results = await searchWeb(q, { maxResults: 5 });
-      res.json({ ok: true, query: q, provider: diag.provider, hasTavilyKey: diag.hasTavilyKey, isReliable: diag.isReliable, resultCount: results.length, results: results.map(r => ({ title: r.title, url: r.url, snippet: r.snippet?.slice(0, 200) })) });
-    } catch (err) {
-      res.status(500).json({ ok: false, error: (err as Error).message });
-    }
+  app.delete('/api/memory', (req: AuthRequest, res) => {
+    res.json(clearUserMemory(memoryUserId(req)));
   });
 
   app.get('/api/fallback', (_req, res) => {

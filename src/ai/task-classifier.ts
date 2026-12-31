@@ -35,6 +35,21 @@ function isGreeting(text: string): boolean {
   return false;
 }
 
+const IMAGE_GEN_PATTERNS = [
+  /\b(?:generate|create|draw|make|design|render|imagine|paint|sketch|produce)\b.*\b(?:image|picture|photo|illustration|logo|icon|wallpaper|poster|art|artwork|scene|portrait|landscape|banner|avatar|thumbnail|cover)\b/i,
+  /\b(?:image|picture|photo|illustration|logo|icon|wallpaper|poster|artwork|scene|portrait|landscape|banner|avatar|thumbnail|cover)\b.*\b(?:of|for|with|showing|depicting|in)\b/i,
+  /^(?:an?|the)\s+(?:image|picture|photo|illustration|scene|portrait|landscape)\b/i,
+  /\b(?:synthwave|cyberpunk|cinematic|photorealistic|8k|4k|octane render|digital art|concept art|isometric|watercolor)\b/i,
+  /(?:\u0627\u0631\u0633\u0645|\u0635\u0645\u0645|\u0648\u0644\u0651\u062F|\u0648\u0644\u062F|\u0627\u0646\u0634\u0626|\u0623\u0646\u0634\u0626|\u0635\u0648\u0631\u0629|\u062E\u0644\u0641\u064A\u0629|\u0644\u0648\u063A\u0648|\u0634\u0639\u0627\u0631|\u0631\u0633\u0645|\u062A\u062E\u064A\u0644)/
+];
+
+function isImageGenerationPrompt(text: string): boolean {
+  const t = text.trim();
+  if (!t || t.length > 600) return false;
+  if (/\b(?:fix|bug|error|refactor|implement|code|function|component|css|html|jsx|tsx|api|file|folder|repo|project|pull request|commit)\b/i.test(t)) return false;
+  return IMAGE_GEN_PATTERNS.some(p => p.test(t));
+}
+
 const SEARCH_PATTERNS = [
   /^hysa\s+(?:search|websearch)\s+/i,
   /^(?:search|look\s*up|google|bing|search\s*the\s*web)\s+(?:for\s+)?/i,
@@ -132,6 +147,7 @@ export function classifyTask(
 
   if (isGreeting(text)) return 'simple_chat';
   if (isWebSearchQuery(text)) return 'search';
+  if (isImageGenerationPrompt(text)) return 'general_qa';
   if (isArabicProjectQuery(text)) return 'project_scan';
 
   const lower = text.toLowerCase();
