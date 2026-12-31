@@ -219,13 +219,24 @@ function isEmpty(text: string): boolean {
  * Marks which docs apply for a given context. `clean` and `planning` are
  * ALWAYS included (they apply to every code-generation request).
  */
-function selectDocsForContext(docs: KnowledgeDoc[], context: KnowledgeContext): KnowledgeDoc[] {
+function isCodeOrBuildIntent(userText: string): boolean {
+  const en = /\b(code|coding|bug|debug|fix|refactor|implement|function|class|api|script|test|build|create|make|write|generate|app|website|web ?app|game|canvas|html|css|js|ts|react|component|server|database|sql|compile|error|stack ?trace|project)\b/i.test(userText);
+  const ar = ['????','???','????','????','????','?????','???','????','???','???','?????','??????','????? ??????','????','????','?????'].some(w => userText.includes(w));
+  return en || ar;
+}
+
+/**
+ * Marks which docs apply for a given context. Planning/clean constitutions
+ * apply to code/build/game/web requests, not casual/general chat.
+ */
+function selectDocsForContext(docs: KnowledgeDoc[], context: KnowledgeContext, userText: string): KnowledgeDoc[] {
+  const codeIntent = context.game || context.web || isCodeOrBuildIntent(userText);
   const selected: KnowledgeDoc[] = [];
   for (const doc of docs) {
     let matched = false;
     if (doc.kind === 'game') matched = context.game;
     else if (doc.kind === 'web') matched = context.web;
-    else matched = true; // clean + planning rulebooks always apply
+    else matched = codeIntent; // clean + planning only for code/build intents
     if (matched) {
       selected.push({ ...doc, matched });
     }
@@ -233,7 +244,6 @@ function selectDocsForContext(docs: KnowledgeDoc[], context: KnowledgeContext): 
   return selected;
 }
 
-/** Internal shared load: a provided override dir always bypasses the cache. */
 function getDocs(options?: { knowledgeDir?: string }): KnowledgeDoc[] {
   return options?.knowledgeDir ? loadKnowledgeDocs(options.knowledgeDir) : (cachedDocs ??= loadKnowledgeDocs());
 }
@@ -339,7 +349,7 @@ export function getUniversalKnowledgePrompt(
   if (docs.length === 0) return '';
 
   const context = detectKnowledgeContext(userText);
-  const selected = selectDocsForContext(docs, context);
+  const selected = selectDocsForContext(docs, context, userText);
   if (selected.length === 0) return '';
 
   const body = selected
@@ -381,7 +391,7 @@ export function getKnowledgeBundle(
   const casual = isCasualConversation(userText);
   const docs = getDocs(options);
   const context = casual ? { game: false, web: false } : detectKnowledgeContext(userText);
-  const selected = casual ? [] : selectDocsForContext(docs, context);
+  const selected = casual ? [] : selectDocsForContext(docs, context, userText);
   const templates = casual ? [] : selectTemplatesForContext(getTemplates(options), context);
   const prompt = getUniversalKnowledgePrompt(userText, options);
   return {

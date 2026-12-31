@@ -4,8 +4,10 @@ import SettingsPanel from './components/SettingsPanel.js';
 import DiffViewer, { type PendingAgentAction } from './components/DiffViewer.js';
 import PrivacyPolicy from './components/PrivacyPolicy.js';
 import NaghamCompanion from './components/NaghamCompanion.js';
+import LandingPage from './LandingPage.js';
 import ToolPlanPanel from './components/ToolPlanPanel.js';
 import MultiStepPanel from './components/MultiStepPanel.js';
+import BrandLogo from './components/BrandLogo.js';
 import type { AgentPlanAction, AgentActionResult, AgentMultiStepResponse } from './lib/agent-api.js';
 import { planAgentTask, executeAgentPlan, runMultiStepTask } from './lib/agent-api.js';
 
@@ -253,7 +255,7 @@ const IMAGE_TEMPLATES: ImageTemplate[] = [
     category: 'Retro Futurism',
     gradient: 'from-[#3b0d2d] via-[#2c0b25] to-[#110a17]',
     accent: '#f43f5e',
-    prompt: 'Retro 80s synthwave horizon with wireframe grid sunset, glowing chrome sports car on a cosmic neon highway, purple and amber palette 4k',
+    prompt: 'Retro 80s synthwave horizon with wireframe grid sunset, glowing chrome sports car on a cosmic highway, monochrome with subtle gold accents 4k',
     svgIcon: (
       <svg className="w-full h-full" viewBox="0 0 200 120" fill="none" xmlns="http://www.w3.org/2000/svg">
         <rect width="200" height="120" rx="8" fill="#190d1f" />
@@ -333,8 +335,8 @@ class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoundarySta
   render() {
     if (this.state.hasError) {
       return (
-        <div className="flex h-screen w-screen items-center justify-center bg-[#131314] text-[#e3e3e3] p-6">
-          <div className="max-w-md w-full bg-[#1e1f20] border border-[#2d2f31] rounded-2xl p-6 text-center shadow-2xl">
+        <div className="flex h-screen w-screen items-center justify-center bg-[var(--app-bg,#171717)] text-[var(--app-fg,#ececec)] p-6">
+          <div className="max-w-md w-full bg-[var(--surface-1)] border border-[var(--border-subtle)] rounded-2xl p-6 text-center shadow-2xl">
             <div className="w-12 h-12 rounded-full bg-red-500/10 text-red-400 mx-auto flex items-center justify-center mb-4">
               <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                 <circle cx="12" cy="12" r="10" />
@@ -342,12 +344,12 @@ class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoundarySta
                 <line x1="12" y1="16" x2="12.01" y2="16" />
               </svg>
             </div>
-            <h2 className="text-lg font-semibold text-[#e3e3e3] mb-2">Something went wrong</h2>
-            <p className="text-sm text-[#9aa0a6] mb-6">The interface encountered an unexpected rendering error. You can reload or reset below.</p>
+            <h2 className="text-lg font-semibold text-[var(--text-primary)] mb-2">Something went wrong</h2>
+            <p className="text-sm text-[var(--text-muted)] mb-6">The interface encountered an unexpected rendering error. You can reload or reset below.</p>
             <div className="flex gap-3 justify-center">
               <button
                 onClick={() => this.setState({ hasError: false })}
-                className="px-4 py-2 rounded-lg bg-[#282a2c] hover:bg-[#333538] text-sm font-medium text-[#e3e3e3] transition-colors"
+                className="px-4 py-2 rounded-lg bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-sm font-medium text-[var(--text-primary)] transition-colors"
               >
                 Try Again
               </button>
@@ -426,14 +428,14 @@ function InstallBlock() {
 function FileChip({ file, onRemove }: { file: AttachedFile; onRemove: () => void }) {
   const kb = (file.size / 1024).toFixed(1);
   return (
-    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#282a2c] text-xs text-[#e3e3e3] border border-[#37393b]">
+    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[var(--surface-2)] text-xs text-[var(--text-primary)] border border-[#37393b]">
       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
         <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
         <polyline points="14 2 14 8 20 8" />
       </svg>
       <span className="max-w-[120px] truncate">{file.name}</span>
-      <span className="text-[#9aa0a6]">({kb} KB)</span>
-      <button className="text-[#9aa0a6] hover:text-[#e3e3e3] ml-0.5" onClick={onRemove} title="Remove">
+      <span className="text-[var(--text-muted)]">({kb} KB)</span>
+      <button className="text-[var(--text-muted)] hover:text-[var(--text-primary)] ml-0.5" onClick={onRemove} title="Remove">
         <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
           <line x1="18" y1="6" x2="6" y2="18" />
           <line x1="6" y1="6" x2="18" y2="18" />
@@ -508,11 +510,11 @@ function Sidebar({
 }: SidebarProps) {
   if (isCollapsed) {
     return (
-      <aside className="w-16 min-w-[4rem] bg-[#1e1f20] border-r border-[#2d2f31] flex flex-col justify-between items-center py-4 select-none h-full transition-all duration-200">
+      <aside className="w-16 min-w-[4rem] bg-[var(--surface-1)] border-r border-[var(--border-subtle)] flex flex-col justify-between items-center py-4 select-none h-full transition-all duration-200">
         <div className="flex flex-col items-center gap-4 w-full px-2">
           <button
             onClick={onToggleCollapse}
-            className="p-2 rounded-lg text-[#9aa0a6] hover:text-[#e3e3e3] hover:bg-[#282a2c] transition-colors"
+            className="p-2 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-2)] transition-colors"
             title="Expand sidebar"
           >
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -522,16 +524,16 @@ function Sidebar({
           </button>
           <button
             onClick={onPickWorkspace}
-            className="p-2 rounded-lg text-[#9aa0a6] hover:text-[#e3e3e3] hover:bg-[#282a2c] transition-colors"
+            className="p-2 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-2)] transition-colors"
             title={`Active Workspace: ${workspace.path || 'Select folder'}`}
           >
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-amber-400">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-[#D8C45A]">
               <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
             </svg>
           </button>
           <button
             onClick={onNewChat}
-            className="p-2.5 rounded-xl bg-[#282a2c] hover:bg-[#333538] text-[#e3e3e3] transition-colors border border-[#37393b]"
+            className="p-2.5 rounded-xl bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-[var(--text-primary)] transition-colors border border-[#37393b]"
             title="New Chat"
           >
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
@@ -544,8 +546,8 @@ function Sidebar({
             onClick={() => onTabChange('chat')}
             className={`p-2 rounded-lg transition-colors ${
               activeTab === 'chat'
-                ? 'bg-[#282a2c] text-[#e3e3e3]'
-                : 'text-[#9aa0a6] hover:text-[#e3e3e3] hover:bg-[#282a2c]'
+                ? 'bg-[var(--surface-2)] text-[var(--text-primary)]'
+                : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-2)]'
             }`}
             title="Chat"
           >
@@ -557,8 +559,8 @@ function Sidebar({
             onClick={() => onTabChange('images')}
             className={`p-2 rounded-lg transition-colors ${
               activeTab === 'images'
-                ? 'bg-[#282a2c] text-[#e3e3e3]'
-                : 'text-[#9aa0a6] hover:text-[#e3e3e3] hover:bg-[#282a2c]'
+                ? 'bg-[var(--surface-2)] text-[var(--text-primary)]'
+                : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-2)]'
             }`}
             title="Image Studio"
           >
@@ -570,7 +572,7 @@ function Sidebar({
           </button>
           <button
             onClick={onOpenCompanion}
-            className="p-2 rounded-lg text-[#9aa0a6] hover:text-[#e3e3e3] hover:bg-[#282a2c] transition-colors"
+            className="p-2 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-2)] transition-colors"
             title="Nagham Companion"
           >
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -581,7 +583,7 @@ function Sidebar({
         <div className="flex flex-col items-center gap-2 w-full px-2">
           <button
             onClick={onOpenSettings}
-            className="p-2 rounded-lg text-[#9aa0a6] hover:text-[#e3e3e3] hover:bg-[#282a2c] transition-colors"
+            className="p-2 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-2)] transition-colors"
             title="Settings"
           >
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -595,17 +597,17 @@ function Sidebar({
   }
 
   return (
-    <aside className="w-64 min-w-[16rem] bg-[#1e1f20] border-r border-[#2d2f31] flex flex-col justify-between select-none h-full transition-all duration-200">
+    <aside className="w-64 min-w-[16rem] bg-[var(--surface-1)] border-r border-[var(--border-subtle)] flex flex-col justify-between select-none h-full transition-all duration-200">
       {/* Header */}
-      <div className="p-4 pb-2 border-b border-[#2d2f31]/50">
+      <div className="p-4 pb-2 border-b border-[var(--border-subtle)]/50">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <span className="font-semibold text-lg tracking-tight text-[#e3e3e3]">HYSA</span>
-            <span className="text-[10px] uppercase font-bold tracking-widest px-1.5 py-0.5 rounded bg-[#282a2c] text-[#9aa0a6] border border-[#37393b]">AI</span>
+            <BrandLogo size={20} />
+            <span className="font-semibold text-lg tracking-tight text-[var(--text-primary)]">HYSA</span>
           </div>
           <button
             onClick={onToggleCollapse}
-            className="p-1.5 rounded-lg text-[#9aa0a6] hover:text-[#e3e3e3] hover:bg-[#282a2c] transition-colors"
+            className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-2)] transition-colors"
             title="Collapse sidebar"
           >
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -616,9 +618,9 @@ function Sidebar({
         </div>
 
         {/* Active Workspace Selector */}
-        <div className="mt-3 p-2 rounded-xl bg-[#282a2c]/60 border border-[#37393b] flex items-center justify-between gap-2">
+        <div className="mt-3 p-2 rounded-xl bg-[var(--surface-2)]/60 border border-[#37393b] flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 overflow-hidden min-w-0">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className={`flex-shrink-0 ${workspace.path ? 'text-amber-400' : 'text-amber-300'}`}>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className={`flex-shrink-0 ${workspace.path ? 'text-[#D8C45A]' : 'text-[#a8adb2]'}`}>
               <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
             </svg>
             <div className="overflow-hidden min-w-0">
@@ -631,7 +633,7 @@ function Sidebar({
           <button
             type="button"
             onClick={onPickWorkspace}
-            className="px-2.5 py-1 rounded-lg bg-[#1e1f20] hover:bg-[#333538] border border-[#37393b] text-xs font-mono font-medium text-neutral-200 hover:text-white transition cursor-pointer flex-shrink-0"
+            className="px-2.5 py-1 rounded-lg bg-[var(--surface-1)] hover:bg-[var(--surface-3)] border border-[#37393b] text-xs font-mono font-medium text-neutral-200 hover:text-white transition cursor-pointer flex-shrink-0"
             title="Open native Windows folder picker"
           >
             Open
@@ -641,7 +643,7 @@ function Sidebar({
         {/* + New Chat Action */}
         <button
           onClick={onNewChat}
-          className="w-full mt-2 flex items-center gap-2.5 px-3.5 py-2 rounded-xl bg-[#282a2c] hover:bg-[#333538] text-[#e3e3e3] text-sm font-medium transition-colors border border-[#37393b]"
+          className="w-full mt-2 flex items-center gap-2.5 px-3.5 py-2 rounded-xl bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-[var(--text-primary)] text-sm font-medium transition-colors border border-[#37393b]"
         >
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
             <line x1="12" y1="5" x2="12" y2="19" />
@@ -657,8 +659,8 @@ function Sidebar({
           onClick={() => onTabChange('chat')}
           className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm transition-colors ${
             activeTab === 'chat'
-              ? 'bg-[#282a2c] text-[#e3e3e3] font-medium'
-              : 'text-[#9aa0a6] hover:text-[#e3e3e3] hover:bg-[#252729]'
+              ? 'bg-[var(--surface-2)] text-[var(--text-primary)] font-medium'
+              : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[#252729]'
           }`}
         >
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -670,8 +672,8 @@ function Sidebar({
           onClick={() => onTabChange('images')}
           className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm transition-colors ${
             activeTab === 'images'
-              ? 'bg-[#282a2c] text-[#e3e3e3] font-medium'
-              : 'text-[#9aa0a6] hover:text-[#e3e3e3] hover:bg-[#252729]'
+              ? 'bg-[var(--surface-2)] text-[var(--text-primary)] font-medium'
+              : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[#252729]'
           }`}
         >
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -680,25 +682,25 @@ function Sidebar({
             <polyline points="21 15 16 10 5 21" />
           </svg>
           <span>Images</span>
-          <span className="ml-auto text-[10px] px-1.5 py-0.2 rounded bg-indigo-900/50 text-indigo-300 font-normal">Studio</span>
+          <span className="ml-auto text-[10px] px-1.5 py-0.2 rounded bg-[#232527] text-[#b9bec3] font-normal">Studio</span>
         </button>
         <button
           onClick={onOpenCompanion}
-          className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm transition-colors text-[#9aa0a6] hover:text-[#e3e3e3] hover:bg-[#252729]"
+          className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm transition-colors text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[#252729]"
         >
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
             <path d="M12 3l1.9 5.7L19.6 10l-5.7 1.9L12 17.6l-1.9-5.7L4.4 10l5.7-1.9z" />
           </svg>
           <span>Nagham</span>
-          <span className="ml-auto text-[10px] px-1.5 py-0.2 rounded bg-purple-900/50 text-purple-300 font-normal">Companion</span>
+          <span className="ml-auto text-[10px] px-1.5 py-0.2 rounded bg-[#232527] text-[#b9bec3] font-normal">Companion</span>
         </button>
       </div>
 
       {/* Session List */}
       <div className="flex-1 overflow-y-auto px-3 py-3 space-y-1">
-        <div className="px-3 py-1 text-[11px] font-medium uppercase tracking-wider text-[#9aa0a6]">Recent Chats</div>
+        <div className="px-3 py-1 text-[11px] font-medium uppercase tracking-wider text-[var(--text-muted)]">Recent Chats</div>
         {sessions.length === 0 ? (
-          <div className="px-3 py-2 text-xs text-[#9aa0a6]/60 italic">No recent chats</div>
+          <div className="px-3 py-2 text-xs text-[var(--text-muted)]/60 italic">No recent chats</div>
         ) : (
           sessions.map(s => {
             const isActive = s.id === currentSessionId;
@@ -708,8 +710,8 @@ function Sidebar({
                 onClick={() => onSelectSession(s.id)}
                 className={`group w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs transition-colors cursor-pointer ${
                   isActive
-                    ? 'bg-[#282a2c] text-[#e3e3e3] font-medium'
-                    : 'text-[#9aa0a6] hover:text-[#e3e3e3] hover:bg-[#252729]'
+                    ? 'bg-[var(--surface-2)] text-[var(--text-primary)] font-medium'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[#252729]'
                 }`}
               >
                 <div className="flex items-center gap-2 truncate flex-1 mr-2">
@@ -721,7 +723,7 @@ function Sidebar({
                 {sessions.length > 1 && (
                   <button
                     onClick={e => onDeleteSession(s.id, e)}
-                    className="opacity-0 group-hover:opacity-100 text-[#9aa0a6] hover:text-red-400 p-0.5 rounded transition-opacity"
+                    className="opacity-0 group-hover:opacity-100 text-[var(--text-muted)] hover:text-red-400 p-0.5 rounded transition-opacity"
                     title="Delete session"
                   >
                     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -737,20 +739,20 @@ function Sidebar({
       </div>
 
       {/* Pinned Footer */}
-      <div className="p-3 border-t border-[#2d2f31] flex flex-col gap-2">
+      <div className="p-3 border-t border-[var(--border-subtle)] flex flex-col gap-2">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-full bg-[#37393b] flex items-center justify-center font-semibold text-sm text-[#e3e3e3] border border-[#444746]">
+            <div className="w-8 h-8 rounded-full bg-[#37393b] flex items-center justify-center font-semibold text-sm text-[var(--text-primary)] border border-[#444746]">
               H
             </div>
             <div className="flex flex-col">
-              <span className="text-xs font-medium text-[#e3e3e3]">HYSA User</span>
-              <span className="text-[10px] text-[#9aa0a6]">Workspace Active</span>
+              <span className="text-xs font-medium text-[var(--text-primary)]">HYSA User</span>
+              <span className="text-[10px] text-[var(--text-muted)]">Workspace Active</span>
             </div>
           </div>
           <button
             onClick={onOpenSettings}
-            className="p-2 rounded-lg text-[#9aa0a6] hover:text-[#e3e3e3] hover:bg-[#282a2c] transition-colors"
+            className="p-2 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-2)] transition-colors"
             title="Open Settings"
           >
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -762,7 +764,7 @@ function Sidebar({
         <a
           href="/api/desktop/download"
           download="HYSA.exe"
-          className="flex items-center justify-center gap-2 w-full py-1.5 px-2 rounded-lg bg-[#282a2c] hover:bg-[#333538] border border-[#37393b] text-xs font-mono text-neutral-300 hover:text-white transition select-none cursor-pointer"
+          className="flex items-center justify-center gap-2 w-full py-1.5 px-2 rounded-lg bg-[var(--surface-2)] hover:bg-[var(--surface-3)] border border-[#37393b] text-xs font-mono text-neutral-300 hover:text-white transition select-none cursor-pointer"
           title="Download standalone Windows .exe"
         >
           <svg className="w-3.5 h-3.5 text-neutral-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -791,17 +793,17 @@ function ImagesStudioView({
   const isDark = theme === 'dark';
 
   return (
-    <main className="flex-1 flex flex-col h-full overflow-hidden bg-[#131314]">
+    <main className="flex-1 flex flex-col h-full overflow-hidden bg-[var(--app-bg)]">
       {/* Studio Header */}
-      <header className="h-14 border-b border-[#2d2f31] flex items-center justify-between px-6 bg-[#1e1f20] text-[#e3e3e3] select-none">
+      <header className="h-14 border-b border-[var(--border-subtle)] flex items-center justify-between px-6 bg-[var(--surface-1)] text-[var(--text-primary)] select-none">
         <div className="flex items-center gap-3">
           <span className="font-semibold text-base">Image Studio</span>
-          <span className="text-xs text-[#9aa0a6] hidden sm:inline">&mdash; Generation templates & visual prompts</span>
+          <span className="text-xs text-[var(--text-muted)] hidden sm:inline">&mdash; Generation templates & visual prompts</span>
         </div>
         <div className="flex items-center gap-2">
           <button
             onClick={toggleTheme}
-            className="p-2 rounded-lg text-[#9aa0a6] hover:text-[#e3e3e3] hover:bg-[#252729] transition-colors"
+            className="p-2 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[#252729] transition-colors"
             title="Toggle theme"
           >
             {isDark ? (
@@ -820,17 +822,17 @@ function ImagesStudioView({
       </header>
 
       {/* Studio Gallery Scroll Area */}
-      <div className="flex-1 overflow-y-auto p-6 md:p-8 max-w-6xl w-full mx-auto">
+      <div className="flex-1 overflow-y-auto p-6 md:p-8 max-w-3xl w-full mx-auto">
         <div className="mb-6">
-          <h1 className="text-xl md:text-2xl font-bold text-[#e3e3e3]">Visual Studio & Creative Templates</h1>
-          <p className="text-sm text-[#9aa0a6] mt-1">Explore high-fidelity generation templates. Load any prompt into HYSA Chat with one click.</p>
+          <h1 className="text-xl md:text-2xl font-bold text-[var(--text-primary)]">Visual Studio & Creative Templates</h1>
+          <p className="text-sm text-[var(--text-muted)] mt-1">Explore high-fidelity generation templates. Load any prompt into HYSA Chat with one click.</p>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           {IMAGE_TEMPLATES.map(t => (
             <div
               key={t.id}
-              className="bg-[#1e1f20] border border-[#2d2f31] rounded-2xl overflow-hidden hover:border-[#444746] transition-all flex flex-col group shadow-lg"
+              className="bg-[var(--surface-1)] border border-[var(--border-subtle)] rounded-2xl overflow-hidden hover:border-[#444746] transition-all flex flex-col group shadow-lg"
             >
               {/* Visual Preview */}
               <div className={`w-full h-44 bg-gradient-to-br ${t.gradient} p-3 flex items-center justify-center relative overflow-hidden`}>
@@ -838,7 +840,7 @@ function ImagesStudioView({
                   {t.svgIcon}
                 </div>
                 <span
-                  className="absolute top-3 left-3 text-[10px] font-semibold tracking-wider uppercase px-2.5 py-1 rounded-full bg-[#131314]/80 text-[#e3e3e3] border border-white/10 backdrop-blur-sm"
+                  className="absolute top-3 left-3 text-[10px] font-semibold tracking-wider uppercase px-2.5 py-1 rounded-full bg-[var(--app-bg)]/80 text-[var(--text-primary)] border border-white/10 backdrop-blur-sm"
                   style={{ color: t.accent }}
                 >
                   {t.category}
@@ -848,18 +850,18 @@ function ImagesStudioView({
               {/* Card Body */}
               <div className="p-4 flex-1 flex flex-col justify-between">
                 <div>
-                  <h3 className="text-sm font-semibold text-[#e3e3e3] mb-2">{t.title}</h3>
-                  <div className="bg-[#131314] p-3 rounded-xl border border-[#2d2f31] text-xs font-mono text-[#9aa0a6] leading-relaxed line-clamp-3">
+                  <h3 className="text-sm font-semibold text-[var(--text-primary)] mb-2">{t.title}</h3>
+                  <div className="bg-[var(--app-bg)] p-3 rounded-xl border border-[var(--border-subtle)] text-xs font-mono text-[var(--text-muted)] leading-relaxed line-clamp-3">
                     {t.prompt}
                   </div>
                 </div>
 
                 {/* Use Prompt Button */}
-                <div className="mt-4 pt-3 border-t border-[#2d2f31]/60 flex items-center justify-between">
-                  <span className="text-[11px] text-[#9aa0a6]/60">9Router Routed</span>
+                <div className="mt-4 pt-3 border-t border-[var(--border-subtle)]/60 flex items-center justify-between">
+                  <span className="text-[11px] text-[var(--text-muted)]/60">9Router Routed</span>
                   <button
                     onClick={() => onUsePrompt(t.prompt)}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#282a2c] hover:bg-[#333538] text-xs font-medium text-[#e3e3e3] hover:text-white transition-colors border border-[#37393b]"
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-xs font-medium text-[var(--text-primary)] hover:text-white transition-colors border border-[#37393b]"
                   >
                     <span>Use Prompt</span>
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -883,7 +885,6 @@ interface MainChatAreaProps {
   messages: ChatMessage[];
   onSendMessage: (text: string, files: AttachedFile[]) => Promise<void>;
   isTyping: boolean;
-  pipelineStage: string | null;
   sessionTitle: string;
   theme: string;
   toggleTheme: () => void;
@@ -907,20 +908,11 @@ interface MainChatAreaProps {
   onPickWorkspace: () => void;
 }
 
-const PIPELINE_STAGE_LABELS: Record<string, string> = {
-  extracting: 'Extracting search query...',
-  searching: 'Searching the web...',
-  synthesizing: 'Synthesizing sources...',
-  planning: 'Planning...',
-  refining: 'Refining & Verifying...',
-  complete: '',
-};
-
 function MainChatArea({
   messages,
   onSendMessage,
   isTyping,
-  pipelineStage,
+  
   sessionTitle,
   theme,
   toggleTheme,
@@ -1070,12 +1062,12 @@ function MainChatArea({
   };
 
   return (
-    <main className="flex-1 flex flex-col h-full overflow-hidden bg-[#131314]">
+    <main className="flex-1 flex flex-col h-full overflow-hidden bg-[var(--app-bg)]">
       {/* Header - Strictly NO model dropdowns */}
-      <header className="h-14 border-b border-[#2d2f31] flex items-center justify-between px-6 bg-[#1e1f20] text-[#e3e3e3] select-none">
+      <header className="h-14 border-b border-[var(--border-subtle)] flex items-center justify-between px-6 bg-[var(--surface-1)] text-[var(--text-primary)] select-none">
         <div className="flex items-center gap-3">
           <span className="font-semibold text-base truncate max-w-xs">{sessionTitle || 'HYSA Chat'}</span>
-          <span className="px-2.5 py-0.5 rounded-full text-xs font-mono font-medium bg-[#1e1f20] border border-[#2d2f31] text-[#e3e3e3] select-none tracking-wide">
+          <span className="text-xs font-mono text-[#a8adb2] select-none tracking-wide">
             {MODEL_LABELS[selectedModel] || 'HYSA 3.5 PRO'}
           </span>
           <button
@@ -1083,12 +1075,12 @@ function MainChatArea({
             onClick={onPickWorkspace}
             className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-mono transition cursor-pointer max-w-[240px] truncate select-none ${
               workspace.path
-                ? 'bg-[#282a2c] hover:bg-[#333538] border-[#37393b] text-neutral-300 hover:text-white'
-                : 'bg-amber-500/10 hover:bg-amber-500/20 border-amber-500/30 text-amber-300'
+                ? 'bg-[#1f2022] hover:bg-[#252729] border-[#343638] text-[#d7dbdf] hover:text-white'
+                : 'bg-transparent hover:bg-[#1f2022] border-[#3a3c3f] text-[#d7dbdf]'
             }`}
             title={workspace.path ? `Active Workspace: ${workspace.path}\nClick to switch project folder` : 'No Workspace Selected — Click Open to choose a project folder'}
           >
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className={`flex-shrink-0 ${workspace.path ? 'text-amber-400' : 'text-amber-300 animate-pulse'}`}>
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className={`flex-shrink-0 ${workspace.path ? 'text-[#D8C45A]' : 'text-[#a8adb2]'}`}>
               <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
             </svg>
             <span className="truncate">{workspace.path ? workspace.name : 'Open Folder'}</span>
@@ -1109,7 +1101,7 @@ function MainChatArea({
           </a>
           <button
             onClick={toggleTheme}
-            className="p-2 rounded-lg text-[#9aa0a6] hover:text-[#e3e3e3] hover:bg-[#252729] transition-colors"
+            className="p-2 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[#252729] transition-colors"
             title="Toggle theme"
           >
             {isDark ? (
@@ -1128,17 +1120,17 @@ function MainChatArea({
       </header>
 
       {/* Message List */}
-      <div className="chat-viewport messages-container flex-1 overflow-y-auto px-4 py-6 max-w-4xl w-full mx-auto space-y-4">
+      <div className="chat-viewport messages-container flex-1 overflow-y-auto px-4 py-6 max-w-3xl w-full mx-auto space-y-4">
         {messages.length === 0 ? (
           <div className="h-full min-h-[300px] flex flex-col items-center justify-center text-center px-4 select-none">
-            <div className="w-12 h-12 rounded-2xl bg-[#1e1f20] border border-[#2d2f31] flex items-center justify-center mb-4 text-[#e3e3e3] shadow-lg">
+            <div className="w-12 h-12 rounded-2xl bg-[var(--surface-1)] border border-[var(--border-subtle)] flex items-center justify-center mb-4 text-[var(--text-primary)] shadow-lg">
               <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                 <polyline points="16 18 22 12 16 6" />
                 <polyline points="8 6 2 12 8 18" />
               </svg>
             </div>
-            <h2 className="text-base font-semibold text-[#e3e3e3] mb-1 tracking-wide">HYSA Frontier Engine</h2>
-            <p className="text-xs text-[#9aa0a6] max-w-md mb-6 leading-relaxed">
+            <h2 className="text-base font-semibold text-[var(--text-primary)] mb-1 tracking-wide">HYSA Frontier Engine</h2>
+            <p className="text-xs text-[var(--text-muted)] max-w-md mb-6 leading-relaxed">
               Sovereign assistant. Direct technical solutions, targeted diffs, zero slop.
             </p>
 
@@ -1153,10 +1145,10 @@ function MainChatArea({
                   key={idx}
                   type="button"
                   onClick={() => setInput(s.prompt)}
-                  className="p-3 rounded-xl bg-[#1e1f20] hover:bg-[#252729] border border-[#2d2f31] hover:border-[#444746] text-left transition flex flex-col group cursor-pointer"
+                  className="p-3 rounded-xl bg-[var(--surface-1)] hover:bg-[#252729] border border-[var(--border-subtle)] hover:border-[#444746] text-left transition flex flex-col group cursor-pointer"
                 >
-                  <span className="text-xs font-mono font-medium text-[#e3e3e3] group-hover:text-white mb-1">{s.title}</span>
-                  <span className="text-[11px] text-[#9aa0a6] line-clamp-2 leading-relaxed">{s.prompt}</span>
+                  <span className="text-xs font-mono font-medium text-[var(--text-primary)] group-hover:text-white mb-1">{s.title}</span>
+                  <span className="text-[11px] text-[var(--text-muted)] line-clamp-2 leading-relaxed">{s.prompt}</span>
                 </button>
               ))}
             </div>
@@ -1170,17 +1162,11 @@ function MainChatArea({
             })
             .map(msg => (
               <div key={msg.id} className="chat-message-fade-in w-full">
-                {pipelineStage && PIPELINE_STAGE_LABELS[pipelineStage] && (
-                  <div className="my-2 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#1e1f20] border border-amber-500/30 text-neutral-300 font-mono text-[11px] select-none shadow-sm">
-                    <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
-                    <span className="text-amber-300 font-semibold">{PIPELINE_STAGE_LABELS[pipelineStage]}</span>
-                  </div>
-                )}
+
                 <MessageBubble
                   kind={msg.role === 'assistant' ? 'assistant' : 'user'}
                   content={msg.content}
                   streaming={isTyping && msg.role === 'assistant' && msg.content === ''}
-                  pipelineStage={pipelineStage}
                   activitySteps={msg.activitySteps}
                 />
                 {msg.agentSteps && msg.agentSteps.length > 0 && (
@@ -1188,11 +1174,11 @@ function MainChatArea({
                     {msg.agentSteps.map((st, i) => (
                       <div
                         key={i}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#1e1f20] border border-[#2d2f31] text-neutral-300 select-none shadow-sm"
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-transparent border border-[#2f3133] text-[#bfc5ca] select-none"
                       >
-                        <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+                        <span className="w-1.5 h-1.5 rounded-full bg-[#8e9398]" />
                         <span className="text-neutral-400">Step {st.step}:</span>
-                        <span className="text-amber-300 font-semibold">{st.tool}</span>
+                        <span className="text-[#d7dbe0] font-semibold">{st.tool}</span>
                         {st.args && (st.args.path || st.args.filePath || st.args.query) && (
                           <span className="text-neutral-400 truncate max-w-[200px]">
                             {st.args.path || st.args.filePath || `"${st.args.query}"`}
@@ -1246,14 +1232,14 @@ function MainChatArea({
                             key={i}
                             src={f.dataUrl}
                             alt={f.name}
-                            className="max-w-[200px] max-h-[200px] rounded-xl border border-[#2d2f31] object-cover shadow-sm"
+                            className="max-w-[200px] max-h-[200px] rounded-xl border border-[var(--border-subtle)] object-cover shadow-sm"
                           />
                         );
                       }
                       return (
                         <span
                           key={i}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#1e1f20] text-xs text-[#e3e3e3] border border-[#2d2f31]"
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[var(--surface-1)] text-xs text-[var(--text-primary)] border border-[var(--border-subtle)]"
                         >
                           <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                             <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
@@ -1271,9 +1257,9 @@ function MainChatArea({
         <div ref={endRef} />
       </div>
 
-      {/* Input Area - Centered max-w-4xl, auto-resizing textarea, paperclip, mic, send */}
+      {/* Input Area - Centered max-w-3xl, auto-resizing textarea, paperclip, mic, send */}
       <div className="p-4 w-full">
-        <div className="max-w-4xl w-full mx-auto">
+        <div className="max-w-3xl w-full mx-auto">
           {attachedFiles.length > 0 && (
             <div className="flex flex-wrap gap-2 mb-2 px-1">
               {attachedFiles.map((f, i) => (
@@ -1282,7 +1268,7 @@ function MainChatArea({
             </div>
           )}
 
-          <div className="relative flex flex-col bg-[#1e1f20] border border-[#2d2f31] focus-within:border-[#444746] rounded-2xl p-3 shadow-xl transition-all">
+          <div className="relative flex flex-col bg-[#1a1b1d] border border-[#2f3133] focus-within:border-[#4a4c4f] rounded-2xl p-3 shadow-none transition-colors">
             {/* Auto-resizing multi-line textarea */}
             <textarea
               ref={textareaRef}
@@ -1290,8 +1276,8 @@ function MainChatArea({
               value={input}
               onChange={e => setInput(e.target.value)}
               onKeyDown={handleKeyDown}
-              placeholder={isListening ? 'Listening…' : 'Ask HYSA to help with your code…'}
-              className="w-full resize-none overflow-y-auto max-h-44 bg-transparent text-[#e3e3e3] placeholder-[#8e918f] focus:outline-none text-sm leading-relaxed px-1 py-0.5"
+              placeholder={isListening ? 'Listening…' : 'Message HYSA…'}
+              className="w-full resize-none overflow-y-auto max-h-44 bg-transparent text-[var(--text-primary)] placeholder-[#8e918f] focus:outline-none text-sm leading-relaxed px-1 py-0.5"
             />
 
             {/* Bottom action controls */}
@@ -1308,7 +1294,7 @@ function MainChatArea({
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  className="p-1.5 rounded-lg text-[#9aa0a6] hover:text-[#e3e3e3] hover:bg-[#282a2c] transition-colors"
+                  className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-2)] transition-colors"
                   title="Attach files or images"
                 >
                   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -1321,7 +1307,7 @@ function MainChatArea({
                   <button
                     type="button"
                     onClick={() => setIsModelMenuOpen(prev => !prev)}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#1e1f20] hover:bg-[#282a2c] border border-[#2d2f31] text-xs font-mono font-medium text-[#e3e3e3] transition cursor-pointer select-none tracking-wide"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[var(--surface-1)] hover:bg-[var(--surface-2)] border border-[var(--border-subtle)] text-xs font-mono font-medium text-[var(--text-primary)] transition cursor-pointer select-none tracking-wide"
                     title="Select AI Model"
                   >
                     <span>{MODEL_LABELS[selectedModel] || 'HYSA 3.5 PRO'}</span>
@@ -1339,7 +1325,7 @@ function MainChatArea({
                   </button>
 
                   {isModelMenuOpen && (
-                    <div className="absolute bottom-full mb-2 left-0 w-64 bg-[#1e1f20] border border-[#2d2f31] rounded-xl shadow-2xl p-1.5 z-50 flex flex-col gap-1">
+                    <div className="absolute bottom-full mb-2 left-0 w-64 bg-[var(--surface-1)] border border-[var(--border-subtle)] rounded-xl shadow-2xl p-1.5 z-50 flex flex-col gap-1">
                       {MODEL_OPTIONS.map(opt => {
                         const isSelected = selectedModel === opt.id;
                         return (
@@ -1352,7 +1338,7 @@ function MainChatArea({
                             }}
                             className={`px-3 py-2 rounded-lg text-left transition cursor-pointer flex flex-col ${
                               isSelected
-                                ? 'bg-[#282a2c] border border-[#37393b] text-white'
+                                ? 'bg-[var(--surface-2)] border border-[#37393b] text-white'
                                 : 'hover:bg-[#202224] text-neutral-300'
                             }`}
                           >
@@ -1371,8 +1357,8 @@ function MainChatArea({
                   onClick={() => onToggleYolo(!yoloMode)}
                   className={`px-2.5 py-1 rounded-lg border text-xs font-mono font-medium transition cursor-pointer select-none ${
                     yoloMode
-                      ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
-                      : 'bg-[#1e1f20] text-neutral-400 border-[#2d2f31] hover:text-neutral-200'
+                      ? 'bg-transparent text-[#e6e6e6] border-[#5a5640]'
+                      : 'bg-[var(--surface-1)] text-neutral-400 border-[var(--border-subtle)] hover:text-neutral-200'
                   }`}
                   title={yoloMode ? 'YOLO Mode Active: auto-execute edits' : 'Safe Mode: requires manual approval'}
                 >
@@ -1388,7 +1374,7 @@ function MainChatArea({
                   className={`p-1.5 rounded-lg transition-colors ${
                     isListening
                       ? 'text-red-400 bg-red-500/10 animate-pulse'
-                      : 'text-[#9aa0a6] hover:text-[#e3e3e3] hover:bg-[#282a2c]'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-2)]'
                   }`}
                   title={isListening ? 'Stop listening' : 'Voice input'}
                 >
@@ -1483,7 +1469,7 @@ export default function App() {
   });
 
   const [isTyping, setIsTyping] = useState(false);
-  const [pipelineStage, setPipelineStage] = useState<string | null>(null);
+  
   const [workspace, setWorkspace] = useState<{ path: string; name: string }>({ path: '', name: '' });
 
   // Initial workspace detection (empty by default)
@@ -1850,6 +1836,7 @@ export default function App() {
       const decoder = new TextDecoder();
       let buffer = '';
       let accumulated = '';
+      let sawDone = false;
 
       while (true) {
         const { done, value } = await reader.read();
@@ -1972,13 +1959,14 @@ export default function App() {
               );
             }
             if (data.type === 'stage') {
-              setPipelineStage(typeof data.stage === 'string' ? data.stage : null);
+              
             }
             if (data.type === 'search_start') {
-              setPipelineStage('searching');
+              
             }
             if (data.type === 'done') {
-              setPipelineStage(null);
+              sawDone = true;
+              
               let finalContent = data.fullText || accumulated;
               finalContent = scrubBracketArtifacts(finalContent, { allLines: true });
               const isGhost = isGhostContent(finalContent);
@@ -2029,7 +2017,7 @@ export default function App() {
       );
     } finally {
       setIsTyping(false);
-      setPipelineStage(null);
+      
     }
   };
 
@@ -2052,143 +2040,15 @@ export default function App() {
     );
   }
 
-  // If in landing view, render marketing presentation
+  // Landing (default)
   if (view === 'landing') {
-    return (
-      <div>
-        <nav className="ed-nav">
-          <span className="ed-nav-brand">HYSA Code</span>
-          <ul
-            className="ed-nav-links"
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '1.25rem',
-              flexWrap: 'nowrap',
-              fontSize: '0.9rem',
-              margin: 0,
-              padding: 0,
-              listStyle: 'none',
-            }}
-          >
-            <li><button onClick={() => scrollToSection('pillars')}>Pillars</button></li>
-            <li><button onClick={() => scrollToSection('workflow')}>How it works</button></li>
-            <li><button onClick={() => scrollToSection('features')}>Features</button></li>
-            <li><button onClick={() => scrollToSection('cli')}>CLI</button></li>
-            <li><button onClick={() => scrollToSection('install')}>Install</button></li>
-            <li><button onClick={navigateToPrivacy}>Privacy</button></li>
-            <li><a href="https://github.com/klbmou/hysa-code" target="_blank" rel="noopener noreferrer">GitHub</a></li>
-          </ul>
-          <button
-            style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', display: 'flex', alignItems: 'center', marginRight: '1rem' }}
-            onClick={toggleTheme}
-            title="Toggle theme"
-          >
-            {theme === 'light' ? (
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
-              </svg>
-            ) : (
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <circle cx="12" cy="12" r="5" />
-                <line x1="12" y1="1" x2="12" y2="3" />
-                <line x1="12" y1="21" x2="12" y2="23" />
-              </svg>
-            )}
-          </button>
-          <a className="ed-nav-cta" href={CLI_DOWNLOAD_URL} download="HYSA.exe" title="Download the standalone Windows executable">
-            ⬇ Download .exe
-          </a>
-          <button className="ed-nav-cta" onClick={navigateToChat}>Launch Chat</button>
-        </nav>
-        <div className="snap-container">
-          <div id="hero" className="section ed-section snap-section" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center' }}>
-            <p className="ed-eyebrow hero-blur-in">HYSA Code v1.0.0</p>
-            <h1 className="ed-heading hero-blur-in-delay-1">An AI coding<br />assistant that<br />edits your files.</h1>
-            <p className="ed-body hero-blur-in-delay-2" style={{ marginTop: '1rem' }}>Chat with your codebase from the terminal or browser. HYSA reads files, proposes changes, and writes edits -- all with your approval.</p>
-            <div className="ed-separator hero-blur-in-delay-2" />
-            <div className="ed-cta-row hero-blur-in-delay-3">
-              <button className="ed-cta" onClick={navigateToChat}>Launch Chat</button>
-              <a className="ed-cta-ghost" href="https://github.com/klbmou/hysa-code" target="_blank" rel="noopener noreferrer">View on GitHub &rarr;</a>
-            </div>
-          </div>
-          <FadeInSection id="pillars" className="section ed-section snap-section">
-            <p className="ed-eyebrow">The Foundation</p>
-            <h2 className="ed-heading ed-heading-wide">Three pillars<br />behind every<br />answer.</h2>
-            <div className="ed-pillar-grid">
-              {PILLARS.map((p, i) => (
-                <div key={i} className="ed-pillar-item">
-                  <span className="ed-pillar-icon" aria-hidden="true">{p.icon}</span>
-                  <h3 className="ed-pillar-title">{p.title}</h3>
-                  <p className="ed-pillar-desc">{p.desc}</p>
-                </div>
-              ))}
-            </div>
-          </FadeInSection>
-          <FadeInSection id="workflow" className="section ed-section snap-section">
-            <p className="ed-eyebrow">Workflow</p>
-            <h2 className="ed-heading ed-heading-wide">A workflow built for<br />real project work.</h2>
-            <div className="ed-workflow">
-              {WORKFLOW.map(step => (
-                <div key={step.num} className="ed-workflow-step">
-                  <span className="ed-workflow-num">{step.num}</span>
-                  <div><h3 className="ed-workflow-title">{step.title}</h3><p className="ed-workflow-desc">{step.desc}</p></div>
-                </div>
-              ))}
-            </div>
-          </FadeInSection>
-          <FadeInSection id="features" className="section ed-section snap-section">
-            <p className="ed-eyebrow">Features</p>
-            <h2 className="ed-heading ed-heading-wide">Everything you need<br />for AI-assisted<br />development.</h2>
-            <div className="ed-feature-grid">
-              {FEATURES.map((f, i) => (
-                <div key={i} className="ed-feature-item">
-                  <p className="ed-feature-title">{f.title}</p>
-                  <p className="ed-feature-desc">{f.desc}</p>
-                </div>
-              ))}
-            </div>
-          </FadeInSection>
-          <FadeInSection id="cli" className="section ed-section snap-section">
-            <p className="ed-eyebrow">CLI</p>
-            <h2 className="ed-heading ed-heading-wide">Terminal-first<br />when you need it.</h2>
-            <div className="ed-command-list">
-              {COMMANDS.map(c => (
-                <div key={c.cmd} className="ed-command-item">
-                  <code className="ed-command-code">{c.cmd}</code>
-                  <span className="ed-command-desc">{c.desc}</span>
-                </div>
-              ))}
-            </div>
-          </FadeInSection>
-          <FadeInSection id="install" className="section ed-section snap-section">
-            <p className="ed-eyebrow">Install</p>
-            <h2 className="ed-heading ed-heading-wide">Get started in<br />one command.</h2>
-            <InstallBlock />
-            <div className="ed-cta-row" style={{ marginTop: '2rem' }}>
-              <a className="ed-cta" href={CLI_DOWNLOAD_URL} download="HYSA.exe" title="Download the standalone Windows executable">
-                ⬇ Download HYSA.exe
-              </a>
-              <span className="ed-cta-ghost">Windows standalone — runs the CLI and Web UI locally</span>
-            </div>
-          </FadeInSection>
-        </div>
-        <footer className="ed-footer" style={{ borderTop: '1px solid #E0E0E0' }}>
-          <p>HYSA Code -- open-source AI coding assistant &middot; MIT licensed</p>
-          <div className="ed-footer-links">
-            <a href={CLI_DOWNLOAD_URL} download="HYSA.exe">Download .exe</a>
-            <span className="ed-footer-sep" />
-            <button onClick={navigateToPrivacy}>Privacy Policy</button>
-          </div>
-        </footer>
-      </div>
-    );
+    return <LandingPage onEnterChat={navigateToChat} theme={theme} toggleTheme={toggleTheme} />;
   }
 
   // Modern Tier-1 Application Workspace
   return (
     <ErrorBoundary>
-      <div className="flex h-screen w-screen overflow-hidden bg-[#131314] text-[#e3e3e3]">
+      <div className="flex h-screen w-screen overflow-hidden bg-[var(--app-bg)] text-[var(--text-primary)]">
         {/* Sidebar */}
         <Sidebar
           isCollapsed={isSidebarCollapsed}
@@ -2218,7 +2078,6 @@ export default function App() {
             messages={activeMessages}
             onSendMessage={handleSendMessage}
             isTyping={isTyping}
-            pipelineStage={pipelineStage}
             sessionTitle={activeSession?.title || 'HYSA Chat'}
             theme={theme}
             toggleTheme={toggleTheme}

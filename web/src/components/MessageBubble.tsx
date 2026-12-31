@@ -74,7 +74,7 @@ interface MessageBubbleProps {
   onCopy?: (text: string) => void;
   sourceFiles?: string;
   streaming?: boolean;
-  pipelineStage?: string | null;
+  
   className?: string;
   sources?: Source[];
   activitySteps?: ActivityStepInfo[];
@@ -352,14 +352,14 @@ function SourcesPopover({ sources, onClose }: { sources: Source[]; onClose: () =
       <div className="sources-overlay" onClick={onClose} />
       <div className="sources-popover" ref={popoverRef}>
         <div className="sources-popover-header">Sources</div>
-        {sources.map(s => (
+        {(Array.isArray(sources) ? sources : []).filter(s=>s && (s.url||s.title)).map((s, idx) => (
           <div key={s.rank} className="source-row">
-            <div className="source-row-num">{s.rank}</div>
+            <div className="source-row-num">{s.rank ?? idx + 1}</div>
             <div className="source-row-body">
-              <div className="source-row-title">{s.title}</div>
-              <div className="source-row-domain">{getDomain(s.url)}</div>
+              <div className="source-row-title">{s.title || s.url || 'Source'}</div>
+              <div className="source-row-domain">{getDomain(s.url || '')}</div>
               {s.snippet && <div className="source-row-snippet">{s.snippet}</div>}
-              <a className="source-row-link" href={s.url} target="_blank" rel="noopener noreferrer">Open link <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ marginLeft: '4px', display: 'inline-block' }}><path d="M7 17l9.2-9.2M17 16.5V7H7.5"/></svg></a>
+              {s.url ? <a className="source-row-link" href={s.url} target="_blank" rel="noopener noreferrer">Open link <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ marginLeft: '4px', display: 'inline-block' }}><path d="M7 17l9.2-9.2M17 16.5V7H7.5"/></svg></a> : null}
             </div>
           </div>
         ))}
@@ -375,8 +375,8 @@ function getDomain(url: string): string {
 function SourceChips({ sources, onOpen }: { sources: Source[]; onOpen: () => void }) {
   return (
     <div className="source-chips">
-      {sources.map(s => (
-        <span key={s.rank} className="source-chip" onClick={onOpen} title={`${s.title} - ${getDomain(s.url)}`}>
+      {(Array.isArray(sources) ? sources : []).filter(s=>s && (s.url||s.title)).map((s, idx) => (
+        <span key={`${s.rank ?? idx}-${idx}`} className="source-chip" onClick={onOpen} title={`${s.title || ''} - ${getDomain(s.url || '')}`}>
           [{s.rank}]
         </span>
       ))}
@@ -465,9 +465,9 @@ function AttachmentCard({ attachment }: { attachment: Attachment }) {
   );
 }
 
-export default function MessageBubble({ kind, content, attachments, onCopy, sourceFiles, streaming, pipelineStage, className, sources, activitySteps }: MessageBubbleProps) {
-  // Hooks first: the component returns early for ghost content.
+export default function MessageBubble({ kind, content, attachments, onCopy, sourceFiles, streaming, className, sources, activitySteps }: MessageBubbleProps) {
   const [zoomImage, setZoomImage] = useState<string | null>(null);
+  const [showSources, setShowSources] = useState(false);
   const handleContentClick = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement;
     if (target && target.tagName === 'IMG' && target.getAttribute('data-enlarge') === '1') {
@@ -475,117 +475,75 @@ export default function MessageBubble({ kind, content, attachments, onCopy, sour
       if (src) setZoomImage(src);
     }
   }, []);
-  const contentStr = typeof content === 'string' ? content.trim() : '';
 
-  // While waiting for stream tokens, display the thinking typing indicator
-  if (streaming && !contentStr) {
-    if (kind === 'assistant') {
-      return (
-        <div className={`msg-row assistant${className ? ` ${className}` : ''}`} style={{ display: "flex", justifyContent: "flex-start", width: "100%", marginBottom: "24px" }}>
+  const contentStr = typeof content === 'string' ? content.trim() : '';
+  const safeContent = typeof content === 'string' ? content : '';
+  const rtl = hasRtlChars(safeContent);
+  const sourceLinks = safeContent ? extractSourceLinks(safeContent) : [];
+  const hasStructuredSources = Array.isArray(sources) && sources.length > 0;
+  const ghost = isGhostContent(contentStr);
+
+  if (streaming && !contentStr && kind === 'assistant') {
+    return (
+      <div className={`msg-row assistant${className ? ` ${className}` : ''}`} style={{ display: 'flex', justifyContent: 'flex-start', width: '100%', marginBottom: '24px' }}>
+        <div className="assistant-inner">
+          {Array.isArray(activitySteps) && activitySteps.length > 0 && <ActivityLog steps={activitySteps} streaming />}
+          <div className="assistant-block">
+            {sourceFiles && <div className="msg-attach-source">Using {sourceFiles}</div>}
+            <div className="assistant-bubble streaming" style={{ display: 'block', maxWidth: '100%', background: 'transparent', border: 'none', padding: 0 }}>
+              <div className="assistant-content">
+                <span className="msg-typing" role="status" aria-label="Thinking">
+                  <span className="msg-typing-dot" />
+                  <span className="msg-typing-dot" />
+                  <span className="msg-typing-dot" />
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (ghost) return null;
+  if (!contentStr && kind !== 'user') return null;
+
+  if (kind === 'assistant') {
+    return (
+      <div className={`msg-row assistant${className ? ` ${className}` : ''}`} style={{ display: 'flex', justifyContent: 'flex-start', width: '100%', marginBottom: '24px' }}>
         {zoomImage && (
           <div className="msg-lightbox" role="dialog" aria-modal="true" onClick={() => setZoomImage(null)}>
             <img src={zoomImage} alt="enlarged" />
           </div>
         )}
-          <div className="assistant-inner">
-            {activitySteps && activitySteps.length > 0 && (
-              <ActivityLog steps={activitySteps} streaming />
-            )}
-            <div className="assistant-block">
-              {sourceFiles && (
-                <div className="msg-attach-source">Using {sourceFiles}</div>
-              )}
-              <div className="assistant-bubble streaming" style={{ display: "inline-block", maxWidth: "75%", background: "#1e1f20", backdropFilter: "blur(16px)", border: "1px solid #2d2f31", color: "#e3e3e3", padding: "12px 20px", borderRadius: "20px 20px 20px 4px" }}>
-                <div className="assistant-content">
-                  {pipelineStage && PIPELINE_STAGE_TEXT[pipelineStage] ? (
-                    <span className="msg-pipeline-stage">{PIPELINE_STAGE_TEXT[pipelineStage]}</span>
-                  ) : (
-                    <span className="msg-typing" role="status" aria-label="Thinking">
-                      <span className="msg-typing-dot" />
-                      <span className="msg-typing-dot" />
-                      <span className="msg-typing-dot" />
-                    </span>
-                  )}
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      );
-    }
-    return null;
-  }
-
-  // HARD KILL-SWITCH FOR GHOST ARTIFACT — single source of truth shared with the
-  // state layer (App.tsx): covers bare "<" / ">", "<>" / "< >", HTML entities, and
-  // Unicode angle brackets. Returning null means NO wrapper div (.msg-row,
-  // .assistant-block, .assistant-bubble) is ever created for a ghost message.
-  if (streaming && isGhostContent(contentStr)) {
-    return (
-      <div className="msg-image-skeleton" role="status" aria-label="جارٍ إنشاء الرد">
-        <span /><span /><span />
-      </div>
-    );
-  }
-  if (isGhostContent(contentStr)) {
-    return null; // DESTROY THE COMPONENT ENTIRELY
-  }
-
-  const safeContent = content || '';
-  const rtl = hasRtlChars(safeContent);
-  const sourceLinks = safeContent ? extractSourceLinks(safeContent) : [];
-  const [showSources, setShowSources] = useState(false);
-  const hasStructuredSources = sources && sources.length > 0;
-
-if (kind === 'assistant') {
-    return (
-      <div className={`msg-row assistant${className ? ` ${className}` : ''}`} style={{ display: "flex", justifyContent: "flex-start", width: "100%", marginBottom: "24px" }}>
-        <div className="assistant-inner">
-          {activitySteps && activitySteps.length > 0 && (
-            <ActivityLog steps={activitySteps} streaming={streaming} />
-          )}
+        <div className="assistant-inner" style={{ width: '100%' }}>
+          {Array.isArray(activitySteps) && activitySteps.length > 0 && <ActivityLog steps={activitySteps} streaming={streaming} />}
           <div className="assistant-block">
-            {sourceFiles && (
-              <div className="msg-attach-source">Using {sourceFiles}</div>
-            )}
-            <div className={`assistant-bubble ${rtl ? "arabic" : ""} ${streaming ? "streaming" : ""}`} style={{ display: "inline-block", maxWidth: "75%", background: "#1e1f20", backdropFilter: "blur(16px)", border: "1px solid #2d2f31", color: "#e3e3e3", padding: "12px 20px", borderRadius: "20px 20px 20px 4px" }}>
+            {sourceFiles && <div className="msg-attach-source">Using {sourceFiles}</div>}
+            <div className={`assistant-bubble ${rtl ? 'arabic' : ''} ${streaming ? 'streaming' : ''}`} style={{ display: 'block', maxWidth: '100%', background: 'transparent', border: 'none', color: 'var(--text-primary, #ececec)', padding: 0 }}>
               <div className="assistant-content" dir={rtl ? 'rtl' : 'auto'} onClick={handleContentClick}>
-                {streaming && !safeContent ? (
-                  <span className="msg-typing" role="status" aria-label="Thinking">
-                    <span className="msg-typing-dot" />
-                    <span className="msg-typing-dot" />
-                    <span className="msg-typing-dot" />
-                  </span>
-                ) : (
-                  renderMarkdown(safeContent)
-                )}
+                {renderMarkdown(safeContent)}
                 {streaming && safeContent && <span className="msg-cursor" aria-hidden="true" />}
               </div>
             </div>
             {hasStructuredSources && !streaming && (
               <>
-                <SourceChips sources={sources!} onOpen={() => setShowSources(true)} />
-                {showSources && <SourcesPopover sources={sources!} onClose={() => setShowSources(false)} />}
+                <SourceChips sources={sources as Source[]} onOpen={() => setShowSources(true)} />
+                {showSources && <SourcesPopover sources={sources as Source[]} onClose={() => setShowSources(false)} />}
               </>
             )}
             {!hasStructuredSources && sourceLinks.length > 0 && !streaming && (
               <div className="msg-sources">
                 {sourceLinks.map((link, i) => (
                   <span key={i} className="msg-source-chip">
-                    {link.url ? (
-                      <a href={link.url} target="_blank" rel="noopener noreferrer">{link.domain}</a>
-                    ) : (
-                      link.domain
-                    )}
+                    {link.url ? <a href={link.url} target="_blank" rel="noopener noreferrer">{link.domain}</a> : link.domain}
                   </span>
                 ))}
               </div>
             )}
             {onCopy && content && (
               <div className="msg-actions">
-                <button className="msg-action-btn" onClick={() => onCopy(content)} title="Copy entire response">
-                  Copy all
-                </button>
+                <button className="msg-action-btn" onClick={() => onCopy(content)} title="Copy entire response">Copy all</button>
               </div>
             )}
           </div>
@@ -596,19 +554,13 @@ if (kind === 'assistant') {
 
   return (
     <div className="msg-row user" style={{ display: 'flex', justifyContent: 'flex-end', width: '100%', marginBottom: '1.5rem' }}>
-      <div className="user-inner" style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', maxWidth: '80%', width: '100%' }}>
-        <div
-          className={`user-bubble${rtl ? ' rtl' : ''}`}
-          dir={rtl ? 'rtl' : 'auto'}
-          style={{ display: 'block', width: 'fit-content', maxWidth: '80%', backgroundColor: '#282a2c', border: '1px solid #37393b', color: '#e3e3e3', padding: '12px 16px', borderRadius: '20px 20px 4px 20px', wordBreak: 'break-word', whiteSpace: 'pre-wrap' }}
-        >
+      <div className="user-inner" style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', maxWidth: '85%', width: '100%' }}>
+        <div className={`user-bubble${rtl ? ' rtl' : ''}`} dir={rtl ? 'rtl' : 'auto'} style={{ display: 'block', width: 'fit-content', maxWidth: 'min(85%, 42rem)', backgroundColor: 'var(--user-bubble-bg, #2f2f2f)', border: '1px solid var(--border-subtle, #3a3a3a)', color: 'var(--text-primary, #ececec)', padding: '10px 14px', borderRadius: '18px', wordBreak: 'break-word', whiteSpace: 'pre-wrap' }}>
           {safeContent}
         </div>
         {attachments && attachments.length > 0 && (
           <div className="attachment-list" style={{ marginTop: '8px', display: 'flex', flexWrap: 'wrap', gap: '6px', justifyContent: 'flex-end' }}>
-            {attachments.map(a => (
-              <AttachmentCard key={a.id} attachment={a} />
-            ))}
+            {attachments.map(a => <AttachmentCard key={a.id} attachment={a} />)}
           </div>
         )}
       </div>

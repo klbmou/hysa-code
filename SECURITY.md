@@ -42,5 +42,7 @@ We will respond within 48 hours and work on a fix.
 
 | Version | Supported |
 |---------|-----------|
-| 0.2.x   | ✅ |
-| < 0.2   | ❌ |
+| 2.0.x (`2.0.4`) | ✅ |
+| < 2.0 | ❌ |
+
+CI hardening runs on the `hardening/2.0.x` branch (`.github/workflows/ci.yml`).

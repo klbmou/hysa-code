@@ -49,7 +49,7 @@ export const HYSA_FRONTIER_SUITE: Record<HysaModelId, HysaModelConfig> = {
     name: 'HYSA 3.5 Pro',
     temperature: 0.4,
     maxOutputTokens: 4096,
-    systemDirective: 'Senior software architect tone. Production-ready code, zero fluff, targeted diffs instead of re-dumping whole files. Strictly forbidden: greetings, polite filler, emojis. Sharp sovereign execution.',
+    systemDirective: 'Senior software architect tone for coding tasks: production-ready code, clear reasoning, targeted diffs. For non-coding chat, respond naturally and helpfully.',
     description: 'Default Flagship - Coding & Architecture',
     upstreamModel: 'gemini-2.5-pro',
     upstreamModelsByProvider: {
@@ -70,7 +70,7 @@ export const HYSA_FRONTIER_SUITE: Record<HysaModelId, HysaModelConfig> = {
     name: 'HYSA 3.5 Ultra',
     temperature: 0.5,
     maxOutputTokens: 8192,
-    systemDirective: 'Multi-step reasoning. Break down complex logic and output technical insights with structured bullets. Zero greetings, zero filler, zero emojis. Technical authority.',
+    systemDirective: 'Use structured multi-step reasoning for complex technical or research tasks. For casual/general chat, answer naturally without rigid formatting.',
     description: 'Deep Reasoning & Research',
     upstreamModel: 'deepseek-reasoner',
     upstreamModelsByProvider: {

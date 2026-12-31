@@ -16,14 +16,28 @@ npm start
 
 ```
 src/
-  index.ts           # Entry point
-  cli.ts             # Main CLI and chat loop
-  config/            # Configuration types and storage
-  ai/                # Provider implementations
-  context/           # Project context and ranking
-  files/             # File reading and writing
-  prompts/           # System prompts
-  utils/             # Utilities (git, session, secrets, etc.)
+  index.ts           # CLI entry point
+  cli.ts             # CLI commands and chat loop
+  agent/             # Agent planning, tool execution loop, memory-aware task flow
+  ai/                # AI provider clients, routing, orchestration, quality checks
+  brain/             # Persistent memory graph, recall, session tracking
+  config/            # Configuration, keys, settings, provider detection
+  context/           # Project context building, ranking, token budgeting
+  core/              # Shared core helpers
+  desktop/           # Electron desktop integration
+  files/             # File reading and writing helpers
+  hil/               # Human-in-the-loop approval flows
+  knowledge/         # Knowledge ingestion and retrieval
+  memory/            # Memory utilities and storage adapters
+  personas/          # Persona definitions and selection
+  prompts/           # System and task prompts
+  server/            # Shared server/runtime helpers
+  skills/            # Built-in and loadable skills
+  tools/             # Tool implementations (read/write/run/list/search/browser/etc.)
+  types/             # Shared TypeScript types
+  utils/             # Utilities (git, shell, secrets, search, logging, etc.)
+  web/               # Web API/server (Express) used by the UI and E2E smokes
+  workspace/         # Workspace/project analysis helpers
 ```
 
 ## Adding a New Provider

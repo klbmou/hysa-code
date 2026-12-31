@@ -4624,7 +4624,7 @@ export async function start(): Promise<void> {
         await startWebServerWithWatchdog(port);
         const shouldOpen = opts.open !== false;
         if (shouldOpen) {
-          const url = `http://localhost:${port}/#/chat`;
+          const url = `http://localhost:${port}`;
           try {
             execSync(`start "" "${url}"`, { stdio: 'ignore', timeout: 3000 });
           } catch {}
@@ -4642,7 +4642,7 @@ export async function start(): Promise<void> {
     try {
       const { startWebServerWithWatchdog } = await import('./web/server.js');
       await startWebServerWithWatchdog(8787);
-      const url = 'http://localhost:8787/#/chat';
+      const url = 'http://localhost:8787';
       try {
         execSync(`start "" "${url}"`, { stdio: 'ignore', timeout: 3000 });
       } catch {}

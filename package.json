@@ -32,7 +32,6 @@
     "node": ">=18.0.0"
   },
   "files": [
-    "bin/",
     "dist/",
     "web/dist/",
     "README.md",
@@ -40,7 +39,7 @@
     "package.json"
   ],
   "bin": {
-    "hysa": "./bin/hysa.js"
+    "hysa": "./dist/index.js"
   },
   "scripts": {
     "build": "node ./node_modules/typescript/bin/tsc",
@@ -55,12 +54,6 @@
     "deploy:global": "powershell -ExecutionPolicy Bypass -File scripts\\deploy-global.ps1",
     "dev": "tsx src/index.ts",
     "dev:web": "cd web && npx vite",
-    "dev:mobile": "cd mobile && npx expo start",
-    "mobile:android": "cd mobile && npx expo run:android",
-    "mobile:ios": "cd mobile && npx expo run:ios",
-    "mobile:typecheck": "cd mobile && npx tsc --noEmit",
-    "mobile:lint": "cd mobile && npx expo lint",
-    "mobile:doctor": "cd mobile && npx expo-doctor",
     "check": "node ./node_modules/typescript/bin/tsc --noEmit",
     "test": "npx tsx --test --test-reporter=spec tests/*.test.ts",
     "test:memory": "npx tsx --test --test-reporter=spec tests/memory-writer.test.ts",

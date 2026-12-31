@@ -1,10 +1,10 @@
-# HYSA Code v1.0.0 — The AI-Powered SaaS Platform
+# HYSA Code v2.0.4 — The AI-Powered SaaS Platform
 
 <div dir="rtl">
 
-## HYSA كود v1.0.0 — منصة برمجية عالمية بالذكاء الاصطناعي
+## HYSA كود v2.0.4 — منصة برمجية عالمية بالذكاء الاصطناعي
 
-HYSA Code v1.0.0 منصة استضافة ذاتية، تعمل دائمًا، لمنصة برمجة بالذكاء الاصطناعي مصممة للأداء والموثوقية والأمان.
+HYSA Code v2.0.4 منصة استضافة ذاتية، تعمل دائمًا، لمنصة برمجة بالذكاء الاصطناعي مصممة للأداء والموثوقية والأمان.
 
 ```bash
 # Install HYSA Code
@@ -23,7 +23,7 @@ npm start
 
 ---
 
-**HYSA Code v1.0.0** is a self-hosted, always-on AI coding platform engineered for performance, reliability, and security.
+**HYSA Code v2.0.4** is a self-hosted, always-on AI coding platform engineered for performance, reliability, and security.
 
 ```bash
 # Install HYSA Code

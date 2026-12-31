@@ -1,278 +1,55 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React from 'react';
+import BrandLogo from './components/BrandLogo.js';
 
-const COMMANDS = [
-  { cmd: 'hysa chat', desc: 'Start interactive AI session' },
-  { cmd: 'hysa web', desc: 'Launch the Web UI' },
-  { cmd: 'hysa config', desc: 'View or update config' },
-  { cmd: 'hysa providers', desc: 'List available providers' },
-  { cmd: 'hysa doctor', desc: 'Run diagnostics' },
-  { cmd: 'hysa models <provider>', desc: 'List provider models' },
-  { cmd: 'hysa experimental on', desc: 'Enable experimental free providers' },
-  { cmd: 'hysa yolo on', desc: 'Enable auto-apply mode' },
-];
+type Props = {
+  onEnterChat: () => void;
+  theme?: string;
+  toggleTheme?: () => void;
+};
 
-const WORKFLOW_STEPS = [
-  { icon: '💬', title: 'Chat with your codebase', desc: 'Ask HYSA to build, fix, or change anything. The AI reads your files to understand the full project context.' },
-  { icon: '📖', title: 'Review proposed changes', desc: 'See exactly what will change — additions in green, removals in red — before anything touches your files.' },
-  { icon: '✅', title: 'Approve or reject', desc: 'Approve the edit and HYSA writes the file. Reject and nothing changes. Backups are automatic.' },
-  { icon: '⚡', title: 'Run commands safely', desc: 'Let HYSA run tests, linters, and builds. Dangerous commands always ask for confirmation first.' },
-];
-
-const FEATURES = [
-  { icon: '💬', title: 'Web chat interface', desc: 'Full-featured chat with streaming responses, code diffs, image generation, and source browsing.' },
-  { icon: '🔍', title: 'Source chips & search', desc: 'Ask "what is X in the codebase?" and get file-backed answers with clickable source references.' },
-  { icon: '🖼️', title: 'Image generation proxy', desc: 'Generate and display images inline via the AI provider — with fallback URLs and retry support.' },
-  { icon: '📁', title: 'File browser', desc: 'Browse, upload, and manage project files directly from the browser UI with drag-and-drop support.' },
-  { icon: '🔌', title: 'Provider routing', desc: 'Bring your own key for OpenRouter, Gemini, Groq, DeepSeek, Ollama, Anthropic, OpenAI, and more.' },
-  { icon: '🌐', title: 'Arabic & English', desc: 'Full bilingual support — chat in Arabic or English with proper RTL layout and Arabic search.' },
-  { icon: '⚙️', title: 'Settings panel', desc: 'Configure AI providers, theme, font size, and experimental features from an intuitive settings UI.' },
-  { icon: '📱', title: 'Mobile-friendly', desc: 'Responsive design that works on phones and tablets without sacrificing functionality or readability.' },
-];
-
-import { HeroSection } from './components/HeroSection';
-import { InstallTerminal } from './components/InstallTerminal';
-
-function Section({ title, desc, alt, children, id }: {
-  title?: string; desc?: string; alt?: boolean; children: React.ReactNode; id?: string;
-}) {
+export default function LandingPage({ onEnterChat, theme, toggleTheme }: Props) {
+  const isDark = theme !== 'light';
+  const bg = isDark ? '#171717' : '#f7f7f5';
+  const surface = isDark ? '#212121' : '#ffffff';
+  const border = isDark ? '#2f2f2f' : '#e5e5e5';
+  const text = isDark ? '#ececec' : '#171717';
+  const muted = isDark ? '#a3a3a3' : '#5f5f5f';
   return (
-    <section className={`lp-section${alt ? ' lp-section-alt' : ''}`} id={id}>
-      <div className="lp-section-inner">
-        {title && <h2 className="lp-section-title">{title}</h2>}
-        {desc && <p className="lp-section-desc">{desc}</p>}
-        {children}
-      </div>
-    </section>
-  );
-}
-
-export default function LandingPage() {
-  const rootRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const el = rootRef.current;
-    if (!el) return;
-    const sections = Array.from(el.querySelectorAll('.lp-section')) as HTMLElement[];
-    const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (prefersReduced) {
-      sections.forEach(s => {
-        s.style.opacity = '1';
-        s.style.filter = 'blur(0px)';
-        s.style.transform = 'translateY(0)';
-      });
-      return;
-    }
-
-    const handleScroll = () => {
-      const windowHeight = window.innerHeight;
-      sections.forEach(s => {
-        const rect = s.getBoundingClientRect();
-        let progress = (windowHeight - rect.top) / (windowHeight * 0.6);
-        progress = Math.max(0, Math.min(1, progress));
-        
-        s.style.opacity = progress.toString();
-        const blurValue = Math.max(0, 16 - (progress * 16));
-        s.style.filter = `blur(${blurValue}px)`;
-        const yValue = Math.max(0, 20 - (progress * 20));
-        s.style.transform = `translateY(${yValue}px)`;
-      });
-    };
-
-    window.addEventListener('scroll', handleScroll, { passive: true });
-    handleScroll();
-    
-    return () => window.removeEventListener('scroll', handleScroll);
-  }, []);
-
-  const [rememberKey, setRememberKey] = React.useState(() => {
-    return localStorage.getItem('hysa_remember_key') === 'true';
-  });
-
-  const handleLaunchChat = () => {
-    const requiredKey = (window as any).__HYSA_PUBLIC_API_KEY__;
-    if (requiredKey && !requiredKey.startsWith('$')) {
-      if (rememberKey) {
-        localStorage.setItem('hysa_api_key', requiredKey);
-        localStorage.setItem('hysa_remember_key', 'true');
-      } else {
-        sessionStorage.setItem('hysa_api_key', requiredKey);
-        localStorage.removeItem('hysa_remember_key');
-      }
-    }
-    window.location.hash = '#/chat';
-  };
-
-  return (
-    <div className="lp-root" ref={rootRef}>
-      {/* ── Nav ── */}
-      <nav className="lp-nav">
-        <div className="lp-nav-inner">
-          <span className="lp-logo">HYSA Code</span>
-          <div className="lp-nav-center">
-            <span className="lp-nav-link" onClick={() => document.getElementById('features')?.scrollIntoView({ behavior: 'smooth' })}>Features</span>
-            <span className="lp-nav-link" onClick={handleLaunchChat}>Web App</span>
-            <span className="lp-nav-link" onClick={() => document.getElementById('cli')?.scrollIntoView({ behavior: 'smooth' })}>CLI</span>
-            <a href="https://github.com/klbmou/hysa-code" target="_blank" rel="noopener noreferrer" className="lp-nav-link">GitHub</a>
-          </div>
-          <div className="lp-nav-actions">
-            <button className="lp-btn lp-btn-primary lp-btn-sm" onClick={handleLaunchChat}>Launch Chat</button>
-            <a href="https://github.com/klbmou/hysa-code" target="_blank" rel="noopener noreferrer" className="lp-btn lp-btn-secondary lp-btn-sm">
-              View GitHub
-            </a>
-          </div>
+    <div style={{ minHeight: '100vh', background: bg, color: text, fontFamily: 'Inter, system-ui, sans-serif' }}>
+      <header style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '20px 28px', borderBottom: `1px solid ${border}` }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontWeight: 600 }}>
+          <BrandLogo size={28} />
+          <span>HYSA</span>
         </div>
-      </nav>
-
-      {/* ── Hero ── */}
-      <HeroSection handleLaunchChat={handleLaunchChat} rememberKey={rememberKey} setRememberKey={setRememberKey} />
-
-      {/* ── Product Preview ── */}
-      <Section title="See it in action" desc="HYSA reads your code, shows diffs, and applies changes with your approval." alt id="features">
-        <div className="lp-preview">
-          <div className="lp-preview-chat">
-            <div className="lp-preview-header">
-              <span className="lp-preview-dot red" />
-              <span className="lp-preview-dot yellow" />
-              <span className="lp-preview-dot green" />
-              <span className="lp-preview-title">Chat — hysa-code</span>
-            </div>
-            <div className="lp-preview-body">
-              <div className="lp-preview-msg user">
-                Add dark mode support to the settings panel
-              </div>
-              <div className="lp-preview-msg ai">
-                <div className="lp-preview-tool">
-                  <span className="lp-preview-tool-icon">📖</span>
-                  read_file: src/components/Settings.tsx
-                </div>
-                <div className="lp-preview-tool">
-                  <span className="lp-preview-tool-icon">📖</span>
-                  read_file: src/styles.css
-                </div>
-                <div className="lp-preview-text">
-                  I found the settings component. Here is the change to add a dark mode toggle:
-                </div>
-                <div className="lp-preview-diff">
-                  <div className="lp-preview-diff-line add">+ const [theme, setTheme] = useState('dark')</div>
-                  <div className="lp-preview-diff-line add">+ const toggleTheme = () =&gt; setTheme(t =&gt; t === 'dark' ? 'light' : 'dark')</div>
-                  <div className="lp-preview-diff-line add">+ document.documentElement.dataset.theme = theme</div>
-                </div>
-                <div className="lp-preview-actions">
-                  <span className="lp-preview-btn primary">Apply edit</span>
-                  <span className="lp-preview-btn">View diff</span>
-                  <span className="lp-preview-btn">Discard</span>
-                </div>
-              </div>
-              <div className="lp-preview-msg ai search">
-                <div className="lp-preview-chips">
-                  <span className="lp-preview-chip web">web_search</span>
-                  <span className="lp-preview-chip file">read_file</span>
-                  <span className="lp-preview-chip image">image_gen</span>
-                </div>
-                <div className="lp-preview-text">
-                  I searched the codebase and found relevant files for your request.
-                </div>
-              </div>
-            </div>
-          </div>
+        <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+          {toggleTheme && <button onClick={toggleTheme} style={{ background: 'transparent', color: muted, border: `1px solid ${border}`, borderRadius: 10, padding: '8px 12px', cursor: 'pointer' }}>{isDark ? 'Light' : 'Dark'}</button>}
+          <button onClick={onEnterChat} style={{ background: surface, color: text, border: `1px solid ${border}`, borderRadius: 10, padding: '10px 14px', cursor: 'pointer', fontWeight: 600 }}>Open chat</button>
         </div>
-      </Section>
-
-      {/* ── Developer Workflow ── */}
-      <Section title="Built for real project work" desc="A workflow that puts you in control at every step.">
-        <div className="lp-workflow-grid">
-          {WORKFLOW_STEPS.map((w, i) => (
-            <div key={i} className="lp-workflow-card">
-              <span className="lp-workflow-icon">{w.icon}</span>
-              <h3 className="lp-workflow-title">{w.title}</h3>
-              <p className="lp-workflow-desc">{w.desc}</p>
+      </header>
+      <main style={{ maxWidth: 920, margin: '0 auto', padding: '88px 24px 48px', textAlign: 'center' }}>
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 10, padding: '8px 12px', border: `1px solid ${border}`, borderRadius: 999, color: muted, marginBottom: 24 }}>
+          <BrandLogo size={18} />
+          <span>Local AI coding assistant</span>
+        </div>
+        <h1 style={{ fontSize: 'clamp(2rem, 6vw, 4rem)', lineHeight: 1.05, letterSpacing: '-0.03em', margin: '0 0 18px' }}>
+          A clean workspace for real work.
+        </h1>
+        <p style={{ maxWidth: 680, margin: '0 auto 32px', color: muted, fontSize: 18, lineHeight: 1.7 }}>
+          Chat, code, and build with a calm interface. Fast answers for simple questions, deeper help when you ask for engineering work.
+        </p>
+        <div style={{ display: 'flex', gap: 12, justifyContent: 'center', flexWrap: 'wrap' }}>
+          <button onClick={onEnterChat} style={{ background: text, color: bg, border: 'none', borderRadius: 12, padding: '14px 20px', cursor: 'pointer', fontWeight: 700, fontSize: 15 }}>Start chatting</button>
+          <a href="https://github.com/klbmou/hysa-code" target="_blank" rel="noreferrer" style={{ background: 'transparent', color: text, border: `1px solid ${border}`, borderRadius: 12, padding: '14px 20px', textDecoration: 'none', fontWeight: 600 }}>View on GitHub</a>
+        </div>
+        <div style={{ marginTop: 56, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 14, textAlign: 'left' }}>
+          {[['Fast by default','Simple messages get a direct answer without heavy planning.'],['Built for code','Reads your project and helps with real engineering tasks.'],['Calm interface','Minimal dark layout with one yellow accent.']].map(([t,d]) => (
+            <div key={t} style={{ background: surface, border: `1px solid ${border}`, borderRadius: 16, padding: 18 }}>
+              <div style={{ fontWeight: 600, marginBottom: 8 }}>{t}</div>
+              <div style={{ color: muted, lineHeight: 1.6, fontSize: 14 }}>{d}</div>
             </div>
           ))}
         </div>
-      </Section>
-
-      {/* ── Features ── */}
-      <Section title="Everything you need" desc="A complete toolset for AI-assisted development." alt>
-        <div className="lp-features-grid">
-          {FEATURES.map((f, i) => (
-            <div key={i} className="lp-feature-card">
-              <span className="lp-feature-icon">{f.icon}</span>
-              <h3 className="lp-feature-title">{f.title}</h3>
-              <p className="lp-feature-desc">{f.desc}</p>
-            </div>
-          ))}
-        </div>
-      </Section>
-
-      {/* ── CLI ── */}
-      <Section title="CLI commands" desc="Work from the terminal when you prefer speed over visuals." id="cli">
-        <div className="lp-commands">
-          {COMMANDS.map(c => (
-            <div key={c.cmd} className="lp-command-row">
-              <code className="lp-command-code">{c.cmd}</code>
-              <span className="lp-command-desc">{c.desc}</span>
-            </div>
-          ))}
-        </div>
-        <div className="lp-cli-note">
-          After install: <code className="lp-inline-code-sm">hysa chat</code> or <code className="lp-inline-code-sm">hysa web</code>
-        </div>
-      </Section>
-
-      {/* ── Install ── */}
-      <Section title="Get started in one command" desc="Install globally via npm — no build tools required." alt>
-        <InstallTerminal />
-        <div className="lp-download-exe">
-          <a href="/api/download/exe" className="lp-btn lp-btn-secondary" download>
-            ⬇ Download hysa.exe (Windows) — 59MB standalone
-          </a>
-        </div>
-      </Section>
-
-      {/* ── Open Source ── */}
-      <section className="lp-section lp-open-source">
-        <div className="lp-section-inner">
-          <div className="lp-os-card">
-            <h2 className="lp-os-title">Alpha quality. Free. Open source.</h2>
-            <p className="lp-os-desc">
-              HYSA Code is in active development. Things may break, APIs may change, and some
-              features are still being built. But it is MIT licensed, free to use, and
-              {' '}<a href="https://github.com/klbmou/hysa-code" target="_blank" rel="noopener noreferrer">available on GitHub</a>.
-              Contributions, bug reports, and feedback are always welcome.
-            </p>
-            <div className="lp-os-stats">
-              <div className="lp-os-stat">
-                <span className="lp-os-stat-num">MIT</span>
-                <span className="lp-os-stat-label">License</span>
-              </div>
-              <div className="lp-os-stat">
-                <span className="lp-os-stat-num">v1.0.0</span>
-                <span className="lp-os-stat-label">Stable release</span>
-              </div>
-              <div className="lp-os-stat">
-                <span className="lp-os-stat-num">9+</span>
-                <span className="lp-os-stat-label">AI providers</span>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* ── Footer CTA ── */}
-      <footer className="lp-footer">
-        <div className="lp-footer-inner">
-          <h2 className="lp-footer-title">Start building with HYSA Code</h2>
-          <div className="lp-footer-actions">
-            <button className="lp-btn lp-btn-primary lp-btn-lg" onClick={handleLaunchChat}>
-              Launch Chat
-            </button>
-            <a href="https://github.com/klbmou/hysa-code" target="_blank" rel="noopener noreferrer" className="lp-btn lp-btn-secondary lp-btn-lg">
-              View on GitHub
-            </a>
-          </div>
-          <p className="lp-footer-copy">HYSA Code — open-source AI coding assistant · MIT licensed</p>
-        </div>
-      </footer>
+      </main>
     </div>
   );
 }

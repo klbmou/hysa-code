@@ -213,58 +213,31 @@ export function shouldSearchEntity(
   previousUserMessage?: string | null
 ): { shouldSearch: boolean; query: string | null } {
   const trimmed = message.trim();
+  if (!trimmed || trimmed.startsWith('/')) return { shouldSearch: false, query: null };
+  if (ACTION_WORDS.test(trimmed)) return { shouldSearch: false, query: null };
 
-  if (trimmed.split(/\s+/).filter(Boolean).length < 4) {
-    return { shouldSearch: false, query: null };
-  }
-
-  if (ACTION_WORDS.test(trimmed)) {
-    return { shouldSearch: false, query: null };
-  }
-
-  if (trimmed.startsWith('/')) {
-    return { shouldSearch: false, query: null };
-  }
-
-  const words = trimmed.split(/\s+/).filter(Boolean);
-  const explicitEntityIntent = /^@/.test(trimmed)
-    || /^(?:who|what)\s+(?:is|are|was|were)\s+/i.test(trimmed)
-    || /^\u0645\u0646\s+\u0647\u0648\s+/i.test(trimmed)
-    || isEntityFollowUpQuery(trimmed);
-  if (words.length < 5 && !explicitEntityIntent) {
-    return { shouldSearch: false, query: null };
-  }
-
-  // Case 1: Follow-up query referencing previous message
-  // "who is he", "من هو", etc. when previous was a name/handle
+  // Only explicit handle lookups are auto-searched (e.g. "@ruflo", "who is @ruflo").
+  // Normal words/short phrases must never trigger web search.
   if (isEntityFollowUpQuery(trimmed)) {
     if (previousUserMessage) {
       const prev = previousUserMessage.trim();
-      if (prev.length < 50 && !prev.startsWith('/') && looksLikeName(prev)) {
-        return { shouldSearch: true, query: prev };
+      if (looksLikeHandle(prev) || prev.startsWith('@')) {
+        return { shouldSearch: true, query: prev.replace(/^@+/, '') };
       }
     }
-    // Follow-up with no valid previous context: do NOT search
     return { shouldSearch: false, query: null };
   }
 
-  // Case 2: Explicit "who is X" or "what is X" where X looks like an entity
   if (isEntityLookupQuery(trimmed)) {
     const entity = extractEntityName(trimmed);
-    if (entity) {
-      if (looksLikeHandle(entity) || entity.startsWith('@')) {
-        return { shouldSearch: true, query: entity };
-      }
-      if (/^who\s+(?:is|are|was|were)\s+/i.test(trimmed) || /^من\s+هو\s+/i.test(trimmed) || /^من\s+هذه\s+/i.test(trimmed)) {
-        return { shouldSearch: true, query: entity };
-      }
+    if (entity && (looksLikeHandle(entity) || entity.startsWith('@'))) {
+      return { shouldSearch: true, query: entity.replace(/^@+/, '') };
     }
+    return { shouldSearch: false, query: null };
   }
 
-  // Case 3: Message itself looks like a standalone handle/name
-  if (trimmed.length < 50 && looksLikeName(trimmed)) {
-    return { shouldSearch: true, query: trimmed };
-  }
+  const onlyHandle = trimmed.match(/^@([A-Za-z0-9_.-]{2,39})$/);
+  if (onlyHandle) return { shouldSearch: true, query: onlyHandle[1] };
 
   return { shouldSearch: false, query: null };
 }

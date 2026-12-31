@@ -18,24 +18,24 @@ test('HYSA Frontier Suite: defines official models with precise parameters', () 
   assert.equal(flash.id, 'hysa-3.5-flash');
   assert.equal(flash.temperature, 0.2);
   assert.equal(flash.maxOutputTokens, 1024);
-  assert.ok(flash.systemDirective.includes('Direct, hyper-concise answers'));
-  assert.ok(flash.systemDirective.includes('Strictly zero conversational filler or greetings'));
+  assert.ok(flash.systemDirective.toLowerCase().includes('fast'));
+  assert.ok(flash.systemDirective.toLowerCase().includes('clear'));
 
   // 2. hysa-3.5-pro
   const pro = HYSA_FRONTIER_SUITE['hysa-3.5-pro'];
   assert.equal(pro.id, 'hysa-3.5-pro');
   assert.equal(pro.temperature, 0.4);
   assert.equal(pro.maxOutputTokens, 4096);
-  assert.ok(pro.systemDirective.includes('Senior software architect tone'));
-  assert.ok(pro.systemDirective.includes('targeted diffs instead of re-dumping whole files'));
+  assert.ok(pro.systemDirective.toLowerCase().includes('senior software architect'));
+  assert.ok(pro.systemDirective.toLowerCase().includes('targeted diffs'));
 
   // 3. hysa-3.5-ultra
   const ultra = HYSA_FRONTIER_SUITE['hysa-3.5-ultra'];
   assert.equal(ultra.id, 'hysa-3.5-ultra');
   assert.equal(ultra.temperature, 0.5);
   assert.equal(ultra.maxOutputTokens, 8192);
-  assert.ok(ultra.systemDirective.includes('Multi-step reasoning'));
-  assert.ok(ultra.systemDirective.includes('structured bullets'));
+  assert.ok(ultra.systemDirective.toLowerCase().includes('multi-step reasoning'));
+  assert.ok(ultra.systemDirective.toLowerCase().includes('structured'));
 });
 
 test('resolveHysaModel: resolves canonical IDs, aliases, and defaults', () => {

@@ -1054,7 +1054,7 @@ async function _handleChatStreamInternal(
     console.log(LOG, `[req:${reqId}] TokenEconomizer: compressed from ${compression.originalCount} down to ${compression.compressedCount} messages with sliding window`);
   }
   console.log(LOG, `[req:${reqId}] handleChatStream called, model=${hysaModel.id}, messages=${req.messages.length}, attachments=${req.attachments?.length || 0}`);
-  const activity = createActivityEmitter(isNagham ? () => {} : writeEvent);
+  let activity = createActivityEmitter(isNagham ? () => {} : writeEvent);
   const textModelLabel = `${PROVIDER_DEFAULTS[prov]?.label || prov} / ${config.currentModel}`;
   if (config.debug) {
     console.log(LOG, `[req:${reqId}] Provider: ${PROVIDER_DEFAULTS[prov]?.label || prov}, Model: ${config.currentModel}`);
@@ -1276,32 +1276,22 @@ async function _handleChatStreamInternal(
       return;
     }
 
-    // ── Intent guard: pure casual greetings bypass the persona ──────────
     // When the request is a casual greeting (English or Arabic), respond
-    // directly as a friendly, human-like technical companion — no knowledge
-    // constitutions, no planning boilerplate, no rigid assistant framing.
-    // This keeps small-talk natural while code-generation requests continue
-    // through the full grounded pipeline below.
-    if (!isNagham && capContent && isCasualConversation(capContent)) {
-      const greeting = getCasualGreetingReply(capContent);
-      console.log(LOG, `[req:${reqId}] Intent guard: casual conversation, returning friendly reply`);
-      emitStreamToken(writeEvent, greeting);
-      writeEvent(`data: ${JSON.stringify({ type: 'done', fullText: greeting, toolCalls: [], provider: SOVEREIGN_PROVIDER_NAME, model: hysaModel.id })}\n\n`);
-      return;
-    }
-
     // ── Cognitive pipeline dispatch (Pro / Ultra) ───
-    // Only explicit `mode: "pro" | "ultra"` diverts into the multi-pass
-    // orchestration pipelines. `flash` (or no mode at all) keeps the existing
-    // single-pass main flow below — fully backward compatible.
+    // Only explicit Pro/Ultra mode on a real coding/build task uses multi-step pipeline.
+    // Simple chat/casual/general messages always take the fast single-pass path.
     const cognitiveMode = normalizeCognitiveMode(req.mode);
-    if (!isNagham && shouldIntercept(cognitiveMode)) {
+    const pipelineEligibleTask = !simpleMode && ['code_edit','debugging','code_review','project_scan','long_reasoning','coding_qa'].includes(taskKind);
+    if (!isNagham && pipelineEligibleTask && shouldIntercept(cognitiveMode)) {
       console.log(LOG, `[req:${reqId}] Cognitive pipeline: mode=${cognitiveMode} model=${hysaModel.id}`);
       activity.start('KNOWLEDGE_FETCH');
       const contextMap = JSON.stringify(generateContextMap(workingDir)).substring(0, 10000);
       const resolvedMode = resolvePromptMode(config.promptMode || 'auto', config.currentProvider, simpleMode);
       const pipelineBase =
-        `Project Context Map:\n${contextMap}\n\n` +
+        `Project Context Map:
+${contextMap}
+
+` +
         buildSystemPrompt({
           type: projectInfo.type,
           entryPoints: useProjectCtx ? projectInfo.entryPoints : [],
@@ -1495,7 +1485,7 @@ async function _handleChatStreamInternal(
     // ── Hard validation: reject image payloads for text-only providers ──
     assertNoImagePayload(messages as any, prov, config.currentModel);
 
-    if (!isNagham && taskKind !== 'simple_chat') {
+    if (!isNagham) {
       perQueryPrompt = applyModelDirective(perQueryPrompt, hysaModel);
     }
     // Enforce Persona Priority: place UNIVERSAL_SOVEREIGN_PERSONA at the very end
@@ -1907,18 +1897,6 @@ function withUniversalKnowledge(systemPrompt: string, userText: string): string 
   if (hasKnowledgeBlock(systemPrompt)) return systemPrompt;
   const knowledge = getUniversalKnowledgePrompt(userText);
   return knowledge ? `${systemPrompt}\n${knowledge}` : systemPrompt;
-}
-
-/**
- * Friendly, human-like casual reply (language-matched) for the intent guard.
- * Returns a warm greeting for small-talk without any technical/persona boilerplate.
- */
-export function getCasualGreetingReply(text: string): string {
-  const isArabic = /[\u0600-\u06FF]/.test(text);
-  if (isArabic) {
-    return 'أهلاً وسهلاً! 😊 أنا هنا لمساعدتك. اطلب مني أن أبرمج لعبة، أو أصمم تطبيق، أو أعدّل شيفرة — أنا جاهز. كيف أقدر أفيدك اليوم؟';
-  }
-  return "Hey there! 👋 I'm your friendly coding companion. Whether you want a game, a web app, or help with your code, just ask — happy to help. What can I do for you?";
 }
 
 export const MAX_TOOL_STEPS = 10;
@@ -2522,58 +2500,12 @@ async function _handleChatInternal(req: ChatRequest): Promise<ChatResult> {
       }
     }
 
-    // ── Entity detection for unknown names/handles ─────
-    if (!searchQuery) {
-      let previousUserMessage: string | undefined;
-      for (let i = messages.length - 2; i >= 0; i--) {
-        if (messages[i].role === 'user' && typeof messages[i].content === 'string') {
-          previousUserMessage = messages[i].content as string;
-          break;
-        }
-      }
-      const entityResult = shouldSearchEntity(searchLastContent, previousUserMessage);
-      if (entityResult.shouldSearch && entityResult.query) {
-        searchQuery = entityResult.query;
-        console.log(LOG, `[req:${reqId}] Entity search: "${searchQuery}"`);
-        const wsDiag = getSearchDiagnostics();
-        if (!wsDiag.isReliable) {
-          const hasArabic = /[\u0600-\u06FF]/.test(searchLastContent);
-          const configMsg = hasArabic
-            ? 'البحث في الإنترنت غير مضبوط بشكل موثوق. فعّل TAVILY_API_KEY أو SERPER_API_KEY أو BRAVE_SEARCH_API_KEY.'
-            : 'Web search is not reliably configured. To enable web search, set TAVILY_API_KEY, SERPER_API_KEY, or BRAVE_SEARCH_API_KEY.';
-          console.log(LOG, `[req:${reqId}] Entity search skipped (provider: ${wsDiag.provider}, no reliable API keys)`);
-          return { message: configMsg, toolCalls: [] };
-        } else {
-          try {
-            const results = await searchWeb(searchQuery, { maxResults: 5 });
-            searchResultCount = results.length;
-            if (!searchSources) {
-              searchSources = results.map((r, i) => ({
-                title: r.title,
-                url: r.url,
-                snippet: (r as any).content || '',
-                rank: i + 1,
-              }));
-            }
-            const formatted = formatSearchResults(searchQuery, results);
-            const searchInjection = `Use the following web search results to answer the user's question. Base your answer on these results. If the results contain relevant information, summarize what was found. Do not say you could not find information if the results provide useful details.\n\n${formatted}`;
-            const searchMsg = { role: 'user' as const, content: searchInjection };
-            messages.splice(messages.length - 1, 0, searchMsg);
-            console.log(LOG, `[req:${reqId}] Entity search: ${results.length} results for "${searchQuery}"`);
-            console.log(`[WebSearch] injectedResultsCount=${results.length}`);
-            if (results.length > 0) console.log(`[WebSearch] firstResultTitle="${results[0].title}"`);
-            console.log(`[WebSearch] modelPromptIncludesSearchResults=true`);
-          } catch (err: unknown) {
-            console.log(LOG, `[req:${reqId}] Entity search failed: ${(err as Error).message}`);
-          }
-        }
-      }
-    }
+    // Auto entity web-search disabled: normal chat goes directly to model.
 
     // ── Project file injection ──────────────────────
     timer.start('project_scan');
     let fileInjection = '';
-    if (!searchQuery && useProjectCtx && (isProjectQuery || taskKind === 'project_scan' || taskKind === 'code_review' || taskKind === 'debugging' || taskKind === 'code_edit' || taskKind === 'coding_qa')) {
+    if (!simpleMode && !searchQuery && useProjectCtx && (isProjectQuery || taskKind === 'project_scan' || taskKind === 'code_review' || taskKind === 'debugging' || taskKind === 'code_edit' || taskKind === 'coding_qa')) {
       // Rank project files by relevance to the query
       const allFiles = projectInfo.tree.split('\n').filter(f => !f.endsWith('/') && f.length > 0);
       const ranked = rankFiles(allFiles, lastUserMsg, 8);
@@ -2619,7 +2551,9 @@ async function _handleChatInternal(req: ChatRequest): Promise<ChatResult> {
             console.log(LOG, `[debug] Context selection: ${selected.items.length} items (${selected.totalChars}/${selected.budget} chars)`);
           }
         }
-      } catch { /* skip */ }
+      } catch {
+        /* skip */
+      }
     }
     timer.stop('context_select');
 
@@ -2639,7 +2573,7 @@ async function _handleChatInternal(req: ChatRequest): Promise<ChatResult> {
     console.log(LOG, `Sending ${messages.length} messages to provider`);
     sanitizeMessagesForTextModel(messages, config.currentProvider, config.currentModel);
     assertNoImagePayload(messages as any, config.currentProvider, config.currentModel);
-    if (!isNagham && taskKind !== 'simple_chat') {
+    if (!isNagham) {
       perQueryPrompt = applyModelDirective(perQueryPrompt, hysaModel);
     }
     // Enforce Persona Priority: place UNIVERSAL_SOVEREIGN_PERSONA at the very end

@@ -186,8 +186,9 @@ export function providerModelHasActiveCredentials(provider: string, model: strin
   if (prov === 'opencode_zen') return !!config.apiKeys.opencode_zen;
 
   if (prov === 'openai_router') {
-    if (isAutoModel(normalizedModel)) return !!config.apiKeys.openai;
-    if (isOpenAiRoutedModel(normalizedModel)) return !!config.apiKeys.openai;
+    // Skip immediately when router key is missing (prevents 401 churn/fallback lag).
+    if (!config.apiKeys.openai_router?.trim()) return false;
+    return true;
   }
   if (prov === 'ninerouter') {
     const discoveredModels = new Set([
