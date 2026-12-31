@@ -30,6 +30,7 @@ import { getCandidatesForTask, getSkippedProviderReasons } from './model-registr
 import { listOllamaModels } from './ollama.js';
 import {
   getBestProviderForTask,
+  providerModelHasActiveCredentials,
   getRetryAfterSeconds,
   isRateLimitError,
   isTimeoutError,
@@ -158,7 +159,7 @@ export function createSmartRouter(config: HysaConfig, _signal?: AbortSignal): AI
       }
 
       // ── Force configured model as first attempt ──
-      if (config.currentProvider && config.currentModel) {
+      if (config.currentProvider && config.currentModel && providerModelHasActiveCredentials(config.currentProvider, config.currentModel, config)) {
         const cfgIdx = attempts.findIndex(c => c.provider === config.currentProvider && c.model === config.currentModel);
         if (cfgIdx > 0) {
           const [configured] = attempts.splice(cfgIdx, 1);
@@ -431,7 +432,7 @@ export function createSmartRouter(config: HysaConfig, _signal?: AbortSignal): AI
       const routedCandidates = applyTaskBasedRouting(rawCandidates, taskKind, lastText, config, runtimeModels);
       const candidates = buildAttemptPlan(routedCandidates, taskKind, getMaxAttempts());
       // ── Force configured model as first candidate ──
-      if (config.currentProvider && config.currentModel) {
+      if (config.currentProvider && config.currentModel && providerModelHasActiveCredentials(config.currentProvider, config.currentModel, config)) {
         const cfgIdx = candidates.findIndex(c => c.provider === config.currentProvider && c.model === config.currentModel);
         if (cfgIdx > 0) {
           const [configured] = candidates.splice(cfgIdx, 1);

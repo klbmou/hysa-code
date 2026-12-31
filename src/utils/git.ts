@@ -1,6 +1,7 @@
 import { execSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { runProcessAsync } from './process.js';
 
 export interface GitInfo {
@@ -28,17 +29,17 @@ export function getGitInfo(rootDir: string): GitInfo {
   }
 
   try {
-    const branch = execSync('git branch --show-current', { encoding: 'utf-8', cwd: rootDir }).trim() || null;
-    const hasChanges = execSync('git status --porcelain', { encoding: 'utf-8', cwd: rootDir }).trim().length > 0;
+    const branch = execFileSync('git', ['branch', '--show-current'], { encoding: 'utf-8', cwd: rootDir }).trim() || null;
+    const hasChanges = execFileSync('git', ['status', '--porcelain'], { encoding: 'utf-8', cwd: rootDir }).trim().length > 0;
     let lastCommitMessage: string | null = null;
     let remoteUrl: string | null = null;
 
     try {
-      lastCommitMessage = execSync('git log -1 --format=%s', { encoding: 'utf-8', cwd: rootDir }).trim();
+      lastCommitMessage = execFileSync('git', ['log', '-1', '--format=%s'], { encoding: 'utf-8', cwd: rootDir }).trim();
     } catch {}
 
     try {
-      remoteUrl = execSync('git remote get-url origin', { encoding: 'utf-8', cwd: rootDir }).trim();
+      remoteUrl = execFileSync('git', ['remote', 'get-url', 'origin'], { encoding: 'utf-8', cwd: rootDir }).trim();
     } catch {}
 
     cachedGitInfo = { isRepo: true, branch, hasChanges, lastCommitMessage, remoteUrl };

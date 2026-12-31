@@ -158,7 +158,7 @@ export function getSkippedProviderReasons(config: HysaConfig): { provider: strin
     { provider: 'groq', check: () => !!config.apiKeys.groq, reason: 'missing/invalid API key' },
     { provider: 'opencode_zen', check: () => !!config.apiKeys.opencode_zen, reason: 'missing/invalid API key' },
     { provider: 'anthropic_proxy', check: () => !!config.anthropicProxyBaseUrl, reason: 'base URL not configured' },
-    { provider: 'openai_router', check: () => !!config.openaiRouterBaseUrl, reason: 'base URL not configured' },
+    { provider: 'openai_router', check: () => !!config.openaiRouterBaseUrl && !!config.apiKeys.openai_router?.trim(), reason: 'base URL or API key not configured' },
     { provider: 'ninerouter', check: () => !!config.ninerouterBaseUrl || config.ninerouterDiscovered === true, reason: 'not discovered at NINEROUTER_URL or http://localhost:20128' },
   ];
 

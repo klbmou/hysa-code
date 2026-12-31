@@ -160,7 +160,7 @@ export function getProviderModels(provider: string, runtimeModels?: RuntimeProvi
 
 export function providerIsConfigured(provider: string, config: HysaConfig): boolean {
   const prov = provider as ProviderType;
-  if (prov === 'openai_router') return !!config.openaiRouterBaseUrl;
+  if (prov === 'openai_router') return !!config.openaiRouterBaseUrl && !!config.apiKeys.openai_router?.trim();
   if (prov === 'anthropic_proxy') return !!config.anthropicProxyBaseUrl;
   if (prov === 'ninerouter') return !!config.ninerouterBaseUrl || config.ninerouterDiscovered === true;
   if (prov === 'ollama' || prov === 'local_openai' || prov === 'hysa_ai') return true;

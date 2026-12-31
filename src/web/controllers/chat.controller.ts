@@ -85,7 +85,7 @@ export const ACTIVITY_PHASES: ActivityPhaseDef[] = [
   { step: 'INTENT_DETECTED', index: 1, label: 'تحليل نوع الطلب والتعرف على النية...' },
   { step: 'KNOWLEDGE_FETCH', index: 2, label: 'جلب القوالب الذهبية وتجهيز الدستور المعماري...' },
   { step: 'WORKSPACE_CONTEXT', index: 3, label: 'قراءة سياق المجلد والملفات المرفقة...' },
-  { step: 'THINKING_PLAN', index: 4, label: 'صياغة المخطط الهيكلي والتفكير اللوجستي...' },
+  { step: 'THINKING_PLAN', index: 4, label: 'Planning...' },
   { step: 'CODE_GENERATION', index: 5, label: 'توليد الكود وبناء الملفات...' },
   { step: 'ENHANCER_APPLIED', index: 6, label: 'تطبيق التحسينات البصرية والصوتية...' },
 ];
@@ -1401,9 +1401,12 @@ ${contextMap}
         } : undefined,
       });
       activity.done('KNOWLEDGE_FETCH');
-    } else if (taskKind === 'simple_chat') {
-      // Strictly remove all conversational and empathetic prompts for simple_chat
-      perQueryPrompt = applyModelDirective('', hysaModel);
+    } else if (taskKind === 'simple_chat' || simpleMode) {
+      const resolvedMode = resolvePromptMode(config.promptMode || 'auto', config.currentProvider, true);
+      perQueryPrompt = applyModelDirective(
+        buildSystemPrompt(undefined, config.agentMode || 'chat', false, config.currentProvider, resolvedMode, config.userName),
+        hysaModel,
+      );
     } else {
       activity.start('KNOWLEDGE_FETCH');
       const resolvedMode = resolvePromptMode(config.promptMode || 'auto', config.currentProvider, simpleMode);
@@ -1488,12 +1491,13 @@ ${contextMap}
     if (!isNagham) {
       perQueryPrompt = applyModelDirective(perQueryPrompt, hysaModel);
     }
-    // Enforce Persona Priority: place UNIVERSAL_SOVEREIGN_PERSONA at the very end
-    if (!isNagham && !perQueryPrompt.endsWith(UNIVERSAL_SOVEREIGN_PERSONA)) {
+    // Enforce Persona Priority for non-casual tasks only.
+    if (!isNagham && !simpleMode && taskKind !== 'simple_chat' && !perQueryPrompt.endsWith(UNIVERSAL_SOVEREIGN_PERSONA)) {
       perQueryPrompt = `${perQueryPrompt}\n\n${UNIVERSAL_SOVEREIGN_PERSONA}`;
     }
 
-    activity.start('CODE_GENERATION');
+    const showCodeGen = !simpleMode && taskKind !== 'simple_chat';
+    if (showCodeGen) activity.start('CODE_GENERATION');
     let response = await client.sendMessageStream(messages as any, perQueryPrompt, (event) => {
       if (event.type === 'token') {
         emitStreamToken(writeEvent, event.text);
@@ -1676,7 +1680,7 @@ ${contextMap}
               throw new Error('Fallback returned empty response');
             }
           } catch (fallbackErr) {
-            activity.done('CODE_GENERATION');
+            if (showCodeGen) activity.done('CODE_GENERATION');
             writeEvent(`data: ${JSON.stringify({ type: 'done', fullText: response?.message || 'Tool loop interrupted', toolCalls: response?.toolCalls || [], timing: timingReport, plan: currentPlan, provider: SOVEREIGN_PROVIDER_NAME, model: hysaModel.id, fallbackEvents: response?.fallbackEvents })}\n\n`);
             return;
           }
@@ -1801,17 +1805,20 @@ ${contextMap}
           console.log(LOG, `[req:${reqId}] Tool loop background continuation also failed: ${fallbackMsg}`);
           // Emit what we have so far as the final response
           writeEvent(`data: ${JSON.stringify({ type: 'done', fullText: response?.message || 'Tool loop interrupted', toolCalls: response?.toolCalls || [], timing: timingReport, plan: currentPlan, provider: SOVEREIGN_PROVIDER_NAME, model: hysaModel.id, fallbackEvents: response?.fallbackEvents })}\n\n`);
-          activity.done('CODE_GENERATION');
+          if (showCodeGen) activity.done('CODE_GENERATION');
           return;
         }
       }
     }
 
     const planReport = currentPlan ? buildFinalReport(currentPlan, [...new Set(filesTouched)], commandsRun, true) : undefined;
-    activity.done('CODE_GENERATION');
-    activity.start('ENHANCER_APPLIED');
-    const finalMessage = enhanceFinalAnswer(response.message, !isNagham && config.codeEnhancer !== false, writeEvent);
-    activity.done('ENHANCER_APPLIED');
+    if (showCodeGen) activity.done('CODE_GENERATION');
+    let finalMessage = response.message;
+    if (showCodeGen) {
+      activity.start('ENHANCER_APPLIED');
+      finalMessage = enhanceFinalAnswer(response.message, !isNagham && config.codeEnhancer !== false, writeEvent);
+      activity.done('ENHANCER_APPLIED');
+    }
     writeEvent(`data: ${JSON.stringify({ type: 'done', fullText: finalMessage, toolCalls: response.toolCalls, timing: timingReport, plan: currentPlan, planReport, provider: SOVEREIGN_PROVIDER_NAME, model: hysaModel.id, fallbackEvents: response.fallbackEvents })}\n\n`);
   } catch (err: unknown) {
     const e = err as Error;

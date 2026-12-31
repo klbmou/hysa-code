@@ -1055,7 +1055,8 @@ function MainChatArea({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    const enterToSend = localStorage.getItem('hysa_enter_to_send') !== 'false';
+    if (enterToSend && e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       handleSubmit();
     }
@@ -1120,7 +1121,8 @@ function MainChatArea({
       </header>
 
       {/* Message List */}
-      <div className="chat-viewport messages-container flex-1 overflow-y-auto px-4 py-6 max-w-3xl w-full mx-auto space-y-4">
+      <div className="chat-viewport chat-scroll flex-1 overflow-y-auto w-full">
+        <div className="messages-container max-w-3xl mx-auto w-full px-4 py-8 space-y-8">
         {messages.length === 0 ? (
           <div className="h-full min-h-[300px] flex flex-col items-center justify-center text-center px-4 select-none">
             <div className="w-12 h-12 rounded-2xl bg-[var(--surface-1)] border border-[var(--border-subtle)] flex items-center justify-center mb-4 text-[var(--text-primary)] shadow-lg">
@@ -1166,8 +1168,14 @@ function MainChatArea({
                 <MessageBubble
                   kind={msg.role === 'assistant' ? 'assistant' : 'user'}
                   content={msg.content}
-                  streaming={isTyping && msg.role === 'assistant' && msg.content === ''}
+                  streaming={isTyping && msg.role === 'assistant' && msg.id === [...messages].reverse().find(m => m.role === 'assistant')?.id}
                   activitySteps={msg.activitySteps}
+                  onRegenerate={msg.role === 'assistant' && !isTyping ? () => {
+                    const idx = messages.findIndex(m => m.id === msg.id);
+                    const prevUser = [...messages.slice(0, idx)].reverse().find(m => m.role === 'user');
+                    if (prevUser) { void onSendMessage(prevUser.content, ((prevUser as any).attachments as any) || []); }
+                  } : undefined}
+                  durationMs={(msg as any).durationMs}
                 />
                 {msg.agentSteps && msg.agentSteps.length > 0 && (
                   <div className="my-2 flex flex-wrap gap-1.5 font-mono text-[11px]">
@@ -1255,6 +1263,7 @@ function MainChatArea({
             ))
         )}
         <div ref={endRef} />
+        </div>
       </div>
 
       {/* Input Area - Centered max-w-3xl, auto-resizing textarea, paperclip, mic, send */}
@@ -1417,7 +1426,13 @@ function MainChatArea({
 // --- Main App Export ---
 
 export default function App() {
-  const [view, setView] = useState<'chat' | 'landing' | 'privacy' | 'companion'>('chat');
+  const [view, setView] = useState<'chat' | 'landing' | 'privacy' | 'companion'>(() => {
+    const h = window.location.hash;
+    if (h === '#/chat') return 'chat';
+    if (h === '#/privacy') return 'privacy';
+    if (h === '#/companion') return 'companion';
+    return 'landing';
+  });
   const [activeTab, setActiveTab] = useState<'chat' | 'images'>('chat');
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
@@ -1556,13 +1571,14 @@ export default function App() {
 
   const toggleTheme = () => setTheme(prev => (prev === 'light' ? 'dark' : 'light'));
 
-  // Hash-based landing/privacy page routing
+  // Hash-based routing (default landing on empty/#/)
   useEffect(() => {
     const handleHash = () => {
-      if (window.location.hash === '#/landing') setView('landing');
-      else if (window.location.hash === '#/privacy') setView('privacy');
-      else if (window.location.hash === '#/companion') setView('companion');
-      else setView('chat');
+      const h = window.location.hash;
+      if (h === '#/chat') setView('chat');
+      else if (h === '#/privacy') setView('privacy');
+      else if (h === '#/companion') setView('companion');
+      else setView('landing');
     };
     window.addEventListener('hashchange', handleHash);
     handleHash();
@@ -2097,14 +2113,19 @@ export default function App() {
         )}
 
         {/* Pinned Settings Panel Dialog */}
-        {isSettingsOpen && (
-          <SettingsPanel
-            userId="local-user"
-            theme={theme}
-            setTheme={setTheme}
-            onClose={() => setIsSettingsOpen(false)}
-          />
-        )}
+              {isSettingsOpen && (
+        <SettingsPanel
+          userId={userId}
+          theme={theme}
+          setTheme={setTheme}
+          onClose={() => setIsSettingsOpen(false)}
+          onClearAllChats={() => {
+            localStorage.removeItem('hysa_sessions');
+            localStorage.removeItem('hysa_current_session_id');
+            window.location.reload();
+          }}
+        />
+      )}
       </div>
     </ErrorBoundary>
   );

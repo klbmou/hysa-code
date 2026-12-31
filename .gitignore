@@ -54,3 +54,5 @@ release-builds/
 .expo/
 hysa-benchmarks/
 .restart_trigger
+
+assistant-ui-main/

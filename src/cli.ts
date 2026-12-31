@@ -1,7 +1,7 @@
 import { Command } from 'commander';
 import { input, confirm, password, select } from '@inquirer/prompts';
 import pc from 'picocolors';
-import { execSync } from 'node:child_process';
+import { execFileSync, execSync } from 'node:child_process';
 import { resolve, relative, normalize } from 'node:path';
 
 import { loadConfig, saveConfig, PROVIDER_DEFAULTS, PROVIDER_MODELS, PROVIDER_CATEGORIES, PROVIDER_CATEGORY_LABELS, PROVIDER_DESCRIPTIONS, PROVIDER_SIGNUP_URLS, TIER_LABELS, PROVIDER_TIERS, FREE_API_PROVIDERS, LOCAL_FREE_PROVIDERS, PREMIUM_API_PROVIDERS, EXPERIMENTAL_FREE_PROVIDERS, providerNeedsApiKey, providerHasOptionalApiKey, validateApiKey, getDefaultProviderFromEnv, isLocalFallbackEnabled } from './config/keys.js';
@@ -1599,16 +1599,16 @@ async function chatLoop(initialConfig: HysaConfig, initialYolo = false, debugTim
       continue;
     }
 
-    if (trimmed.toLowerCase().startsWith('/commit ')) {
+        if (trimmed.toLowerCase().startsWith('/commit ')) {
       const msg = trimmed.slice(8).trim();
       if (!msg) {
         console.log(pc.red('Usage: /commit <message>\n'));
         continue;
       }
       try {
-        execSync(`git add -A`, { encoding: 'utf-8', cwd: workingDir });
-        execSync(`git commit -m "${msg.replace(/"/g, '\\"')}"`, { encoding: 'utf-8', cwd: workingDir });
-        console.log(pc.green(`✓ Committed: ${msg}\n`));
+        execFileSync('git', ['add', '-A'], { encoding: 'utf-8', cwd: workingDir });
+        execFileSync('git', ['commit', '-m', msg], { encoding: 'utf-8', cwd: workingDir });
+        console.log(pc.green(`?o" Committed: ${msg}\n`));
       } catch (err: unknown) {
         const e = err as { stderr?: string; message?: string };
         console.log(pc.red(`  Commit failed: ${e.stderr || e.message || 'Unknown error'}\n`));
@@ -4626,7 +4626,7 @@ export async function start(): Promise<void> {
         if (shouldOpen) {
           const url = `http://localhost:${port}`;
           try {
-            execSync(`start "" "${url}"`, { stdio: 'ignore', timeout: 3000 });
+            execFileSync('cmd.exe', ['/c', 'start', '', url], { stdio: 'ignore', timeout: 3000 });
           } catch {}
           console.log(pc.dim(`  ${url}\n`));
         }
@@ -4644,7 +4644,7 @@ export async function start(): Promise<void> {
       await startWebServerWithWatchdog(8787);
       const url = 'http://localhost:8787';
       try {
-        execSync(`start "" "${url}"`, { stdio: 'ignore', timeout: 3000 });
+        execFileSync('cmd.exe', ['/c', 'start', '', url], { stdio: 'ignore', timeout: 3000 });
       } catch {}
       console.log(`  ${url}\n`);
     } catch (err: unknown) {

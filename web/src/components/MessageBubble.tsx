@@ -406,18 +406,18 @@ function CodeBlock({ language, code }: { language: string; code: string }) {
     setTimeout(() => setCopied(false), 2000);
   }, [code]);
 
+  const lineCount = code.split('\n').length;
   return (
     <div className="msg-code-block" dir="ltr">
       <div className="msg-code-header">
-        <span className="msg-code-lang">{language || 'code'}</span>
-        <span className="msg-code-size">{code.split('\n').length} lines</span>
-        <button className={`msg-code-copy${copied ? ' copied' : ''}`} onClick={handleCopy} title="Copy code">
+        <span className="msg-code-lang">{shortLang || 'code'}</span>
+        <button className={`msg-code-copy${copied ? ' copied' : ''}`} onClick={handleCopy} title={copied ? 'Copied' : 'Copy code'} aria-label={copied ? 'Copied' : 'Copy code'}>
           {copied ? <CheckIcon /> : <CopyIcon />}
           <span className="msg-code-copy-label">{copied ? 'Copied' : 'Copy'}</span>
         </button>
       </div>
-      <div className="msg-code-scroll">
-        <pre className="msg-code-pre"><code className={`language-${shortLang || 'text'}`} dangerouslySetInnerHTML={{ __html: highlighted }} /></pre>
+      <div className="msg-code-scroll" dir="ltr">
+        <pre className="msg-code-pre" dir="ltr"><code className={`language-${shortLang || 'text'}`} dir="ltr" dangerouslySetInnerHTML={{ __html: highlighted }} /></pre>
       </div>
     </div>
   );
@@ -465,7 +465,7 @@ function AttachmentCard({ attachment }: { attachment: Attachment }) {
   );
 }
 
-export default function MessageBubble({ kind, content, attachments, onCopy, sourceFiles, streaming, className, sources, activitySteps }: MessageBubbleProps) {
+export default function MessageBubble({ kind, content, attachments, onCopy, sourceFiles, streaming, className, sources, activitySteps, onRegenerate, durationMs }: MessageBubbleProps) {
   const [zoomImage, setZoomImage] = useState<string | null>(null);
   const [showSources, setShowSources] = useState(false);
   const handleContentClick = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
@@ -483,21 +483,24 @@ export default function MessageBubble({ kind, content, attachments, onCopy, sour
   const hasStructuredSources = Array.isArray(sources) && sources.length > 0;
   const ghost = isGhostContent(contentStr);
 
+  const visibleActivitySteps = (streaming && !contentStr)
+    ? (Array.isArray(activitySteps) ? activitySteps : []).filter((s) => {
+        const label = String(s?.label || '').trim();
+        return !!label && !label.includes('????? ?????? ???????') && !label.includes('??????? ????????');
+      })
+    : [];
+
   if (streaming && !contentStr && kind === 'assistant') {
     return (
-      <div className={`msg-row assistant${className ? ` ${className}` : ''}`} style={{ display: 'flex', justifyContent: 'flex-start', width: '100%', marginBottom: '24px' }}>
+      <div className={`msg-row assistant${className ? ` ${className}` : ''}`}>
         <div className="assistant-inner">
-          {Array.isArray(activitySteps) && activitySteps.length > 0 && <ActivityLog steps={activitySteps} streaming />}
+          {visibleActivitySteps.length > 0 ? <ActivityLog steps={visibleActivitySteps} streaming /> : (
+            <div className="activity-log" dir="auto" aria-live="polite"><span className="thinking-line">Thinking...</span></div>
+          )}
           <div className="assistant-block">
             {sourceFiles && <div className="msg-attach-source">Using {sourceFiles}</div>}
-            <div className="assistant-bubble streaming" style={{ display: 'block', maxWidth: '100%', background: 'transparent', border: 'none', padding: 0 }}>
-              <div className="assistant-content">
-                <span className="msg-typing" role="status" aria-label="Thinking">
-                  <span className="msg-typing-dot" />
-                  <span className="msg-typing-dot" />
-                  <span className="msg-typing-dot" />
-                </span>
-              </div>
+            <div className="assistant-bubble streaming">
+              <div className="assistant-content" />
             </div>
           </div>
         </div>
@@ -510,18 +513,17 @@ export default function MessageBubble({ kind, content, attachments, onCopy, sour
 
   if (kind === 'assistant') {
     return (
-      <div className={`msg-row assistant${className ? ` ${className}` : ''}`} style={{ display: 'flex', justifyContent: 'flex-start', width: '100%', marginBottom: '24px' }}>
+      <div className={`msg-row assistant${className ? ` ${className}` : ''}`}>
         {zoomImage && (
           <div className="msg-lightbox" role="dialog" aria-modal="true" onClick={() => setZoomImage(null)}>
             <img src={zoomImage} alt="enlarged" />
           </div>
         )}
-        <div className="assistant-inner" style={{ width: '100%' }}>
-          {Array.isArray(activitySteps) && activitySteps.length > 0 && <ActivityLog steps={activitySteps} streaming={streaming} />}
+        <div className="assistant-inner">
           <div className="assistant-block">
             {sourceFiles && <div className="msg-attach-source">Using {sourceFiles}</div>}
-            <div className={`assistant-bubble ${rtl ? 'arabic' : ''} ${streaming ? 'streaming' : ''}`} style={{ display: 'block', maxWidth: '100%', background: 'transparent', border: 'none', color: 'var(--text-primary, #ececec)', padding: 0 }}>
-              <div className="assistant-content" dir={rtl ? 'rtl' : 'auto'} onClick={handleContentClick}>
+            <div className={`assistant-bubble ${rtl ? 'arabic' : ''} ${streaming ? 'streaming' : ''}`}>
+              <div className="assistant-content" dir="auto" style={{ textAlign: rtl ? 'right' : 'left' }} onClick={handleContentClick}>
                 {renderMarkdown(safeContent)}
                 {streaming && safeContent && <span className="msg-cursor" aria-hidden="true" />}
               </div>
@@ -541,9 +543,21 @@ export default function MessageBubble({ kind, content, attachments, onCopy, sour
                 ))}
               </div>
             )}
-            {onCopy && content && (
-              <div className="msg-actions">
-                <button className="msg-action-btn" onClick={() => onCopy(content)} title="Copy entire response">Copy all</button>
+            {!streaming && content && (
+              <div className="msg-actionbar" aria-label="Message actions">
+                {onCopy && (
+                  <button className="msg-action-icon" onClick={() => onCopy(content)} title="Copy" aria-label="Copy">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                  </button>
+                )}
+                {onRegenerate && (
+                  <button className="msg-action-icon" onClick={onRegenerate} title="Retry" aria-label="Retry">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+                  </button>
+                )}
+                {typeof durationMs === 'number' && durationMs > 0 && (
+                  <span className="msg-duration">{(durationMs / 1000).toFixed(1)}s</span>
+                )}
               </div>
             )}
           </div>
