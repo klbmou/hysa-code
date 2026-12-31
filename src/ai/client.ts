@@ -244,7 +244,7 @@ export function getFallbackCandidates(current: ProviderType, config: HysaConfig)
     if (current !== 'groq') add('groq');
     const ninerouterModels = orderNinerouterChatModels(config.ninerouterModels ?? [], config.ninerouterModel).slice(0, MAX_FALLBACK_MODELS);
     for (const model of ninerouterModels) add('ninerouter', model);
-    if (config.openaiRouterBaseUrl && config.apiKeys.openai_router?.trim()) {
+    if (config.openaiRouterBaseUrl) {
       if (config.openaiRouterModel) add('openai_router', config.openaiRouterModel);
       for (const m of PROVIDER_MODELS.openai_router) {
         add('openai_router', m);
@@ -712,7 +712,7 @@ function createFallbackClient(primary: ProviderType, config: HysaConfig): AIClie
       }
 
       // Model-level fallback for OpenAI Router — try models in order before giving up
-      if (primary === 'openai_router' && config.apiKeys.openai_router?.trim()) {
+      if (primary === 'openai_router' && config.openaiRouterBaseUrl) {
         const triedModels = new Set([primaryModel]);
         const orderedModels = PROVIDER_MODELS.openai_router.filter(m => m !== primaryModel).slice(0, MAX_FALLBACK_MODELS);
 

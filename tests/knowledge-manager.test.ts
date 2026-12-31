@@ -109,12 +109,12 @@ test('casual Chat does not leak golden templates', () => {
   assert.deepEqual(bundle.templates, [], 'no templates for casual chat');
 });
 
-test('clean-code-architecture is ALWAYS appended (neutral request)', () => {
+// Intentional product change: neutral/non-code prompts no longer inject the heavy clean-code
+// constitution to keep simple chat fast/light; rulebooks remain for code/web/game requests.
+test('neutral request does not inject clean-code-architecture constitution', () => {
   const prompt = getUniversalKnowledgePrompt('Please summarize the key points of this document');
-  assert.ok(prompt.includes(KNOWLEDGE_HEADER));
-  assert.ok(CLEAN_MARKER.test(prompt), 'clean-code must be present for every request');
-  assert.ok(!CANVAS_MARKER.test(prompt), 'canvas rules must NOT leak into neutral requests');
-  assert.ok(!WEB_MARKER.test(prompt), 'web rules must NOT leak into neutral requests');
+  assert.equal(prompt, '');
+  assert.equal(hasKnowledgeBlock('Please summarize the key points of this document'), false);
 });
 
 test('game + web signals in one request select BOTH rulebooks', () => {

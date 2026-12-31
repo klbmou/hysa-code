@@ -18,8 +18,9 @@ test('HYSA Frontier Suite: defines official models with precise parameters', () 
   assert.equal(flash.id, 'hysa-3.5-flash');
   assert.equal(flash.temperature, 0.2);
   assert.equal(flash.maxOutputTokens, 1024);
-  assert.ok(flash.systemDirective.toLowerCase().includes('fast'));
-  assert.ok(flash.systemDirective.toLowerCase().includes('clear'));
+  // Intentional product change: directive reworded to direct/hyper-concise/zero-filler (same fast/clear intent).
+  assert.ok(flash.systemDirective.toLowerCase().includes('direct'));
+  assert.ok(flash.systemDirective.toLowerCase().includes('concise'));
 
   // 2. hysa-3.5-pro
   const pro = HYSA_FRONTIER_SUITE['hysa-3.5-pro'];

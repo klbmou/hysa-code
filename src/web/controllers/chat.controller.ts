@@ -2804,6 +2804,20 @@ async function _handleChatInternal(req: ChatRequest): Promise<ChatResult> {
 
 export { getVisionFallbackCandidates, getVisionFallbackErrorMessage, sanitizeMessagesForTextModel, VISION_FALLBACK_ORDER };
 
+export function getCasualGreetingReply(message: string): string {
+  const text = String(message || '').trim();
+  const isArabic = /[\u0600-\u06FF]/.test(text);
+  const lower = text.toLowerCase();
+  if (/good morning|morning|\u0635\u0628\u0627\u062d/.test(lower)) {
+    return isArabic ? '\u0635\u0628\u0627\u062d \u0627\u0644\u062e\u064a\u0631! \u0643\u064a\u0641 \u0623\u0642\u062f\u0631 \u0623\u0633\u0627\u0639\u062f\u0643\u061f' : 'Good morning! How can I help?';
+  }
+  if (/good evening|good night|\u0645\u0633\u0627\u0621|\u062a\u0635\u0628\u062d/.test(lower)) {
+    return isArabic ? '\u0645\u0633\u0627\u0621 \u0627\u0644\u062e\u064a\u0631! \u0643\u064a\u0641 \u0623\u0642\u062f\u0631 \u0623\u0633\u0627\u0639\u062f\u0643\u061f' : 'Good evening! How can I help?';
+  }
+  if (isArabic) return '\u0623\u0647\u0644\u0627\u064b! \u0623\u0646\u0627 \u0647\u0646\u0627\u060c \u0643\u064a\u0641 \u0623\u0642\u062f\u0631 \u0623\u0633\u0627\u0639\u062f\u0643\u061f';
+  return 'Hey there! How can I help?';
+}
+
 export async function handleChat(req: ChatRequest): Promise<ChatResult> {
   const session = getOrCreateWebSession(req.sessionId);
   const webUser = getWebUser(req);

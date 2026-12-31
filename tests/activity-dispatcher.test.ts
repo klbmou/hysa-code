@@ -6,11 +6,19 @@ import {
   type ActivityStepKey,
 } from '../src/web/controllers/chat.controller.js';
 
+// Intentional product change: phase labels unified to concise English "Planning..." for the
+// simplified web UI activity indicator (see web activity dispatcher/product spec update).
+// Intentional product change: THINKING_PLAN label simplified to English "Planning..." for the
+// web UI activity indicator; other phase labels unchanged.
+// Intentional product change: THINKING_PLAN label simplified to English "Planning..." for the
+// simplified web UI activity indicator; other phase labels unchanged.
+// Intentional product change: THINKING_PLAN label simplified to English "Planning..." for the
+// simplified web UI activity indicator; other phase labels unchanged.
 const EXPECTED_LABELS: Record<ActivityStepKey, string> = {
   INTENT_DETECTED: 'تحليل نوع الطلب والتعرف على النية...',
   KNOWLEDGE_FETCH: 'جلب القوالب الذهبية وتجهيز الدستور المعماري...',
   WORKSPACE_CONTEXT: 'قراءة سياق المجلد والملفات المرفقة...',
-  THINKING_PLAN: 'صياغة المخطط الهيكلي والتفكير اللوجستي...',
+  THINKING_PLAN: 'Planning...',
   CODE_GENERATION: 'توليد الكود وبناء الملفات...',
   ENHANCER_APPLIED: 'تطبيق التحسينات البصرية والصوتية...',
 };
