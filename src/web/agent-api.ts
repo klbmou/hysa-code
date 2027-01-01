@@ -353,17 +353,21 @@ interface MultiStepResponse {
 }
 
 export async function handleMultiStep(reqBody: unknown): Promise<MultiStepResponse> {
-  const { message, cwd, source = 'web', maxIterations, approvedActionIds = [] } = reqBody as MultiStepRequest;
-  if (!message || typeof message !== 'string') {
+  const body = (reqBody && typeof reqBody === 'object') ? (reqBody as Record<string, unknown>) : {};
+  const message = typeof body.message === 'string' ? body.message : '';
+  if (!message) {
     throw new Error('Missing message field');
   }
 
+  // Security: never trust client cwd/source/approvedActionIds. Agent endpoints are local-only,
+  // but we still force safe defaults so a future wiring mistake cannot enable remote RCE.
+  const safeMaxIterations = Math.min(Math.max(1, Number(body.maxIterations) || 3), 5);
   const result = await executeMultiStepPlan({
     userText: message,
-    cwd,
-    source: (source === 'cli' || source === 'test' ? source : 'web') as 'cli' | 'web' | 'test',
-    maxIterations,
-    approvedActionIds,
+    cwd: getActiveWorkspaceRoot(),
+    source: 'web',
+    maxIterations: safeMaxIterations,
+    approvedActionIds: [],
   });
 
   return {
@@ -377,7 +381,7 @@ export async function handleMultiStep(reqBody: unknown): Promise<MultiStepRespon
       observations: s.observations,
     })),
     toolContextForAi: result.toolContextForAi,
-    pendingApproval: result.stoppedReason === 'approval_required' || (approvedActionIds.length === 0 && result.stoppedReason !== 'blocked' && result.stoppedReason !== 'completed'),
+    pendingApproval: result.stoppedReason === 'approval_required',
     blocked: result.stoppedReason === 'blocked',
   };
 }

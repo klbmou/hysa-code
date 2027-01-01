@@ -109,8 +109,9 @@ export const runCommandTool: ToolDefinition<RunCommandInput, RunCommandOutput> =
       }
 
       const truncated = result.stdout.length > MAX_OUTPUT_SIZE;
+      const exitOk = result.exitCode === 0;
       return {
-        ok: true,
+        ok: exitOk,
         output: {
           command: cmd,
           stdout: truncated ? result.stdout.slice(0, MAX_OUTPUT_SIZE) : result.stdout,
@@ -118,7 +119,10 @@ export const runCommandTool: ToolDefinition<RunCommandInput, RunCommandOutput> =
           exitCode: result.exitCode,
           truncated,
         },
-        summary: `Command completed (${result.stdout.length} chars stdout${truncated ? ', truncated' : ''})`,
+        summary: exitOk
+          ? `Command completed (${result.stdout.length} chars stdout${truncated ? ', truncated' : ''})`
+          : `Command failed (exit code ${result.exitCode ?? 'unknown'})`,
+        error: exitOk ? undefined : (result.stderr || `Command exited with code ${result.exitCode ?? 'unknown'}`),
       };
     } catch (err: unknown) {
       const e = err as Error;
