@@ -57,7 +57,7 @@ describe('Web Chat API Integration', () => {
 
   it('Version module exports correctly', async () => {
     const mod = await import('../src/web/server.js');
-    assert.strictEqual(mod.HYSA_VERSION, '2.0.4');
+    assert.strictEqual(mod.HYSA_VERSION, '2.0.5');
     assert.ok(typeof mod.startWebServer === 'function');
   });
 });
