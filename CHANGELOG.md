@@ -1,5 +1,18 @@
 # Changelog
 
+## v2.0.5 (Test baseline & Linux startup)
+
+### Fixed
+- openai_router is usable when a base URL exists (API key optional for local keyless 9Router); invalid/missing key still triggers request-time 401/403 provider cooldown.
+- Restored MessageBubble ghost hard-kill-switch guard/marker (behavior unchanged) and fixed duplicate-const web build break.
+- Restored getCasualGreetingReply export for casual greeting fast path (saves provider quota).
+- Linux-safe prod startup: replaced broken Windows-only start:prod (missing dist/web/prod-cluster.cjs) with node dist/web/coding-start.js and added start:prod:linux.
+
+### Tests
+- Updated intentional product-change tests with justifications (activity Planning label, neutral prompt no longer injects clean-code constitution, model-router directive wording).
+- Aligned nagham isolation provider-failure expectation to categorized invalid_key 401 friendly response.
+- Full suite: 1263 pass, 0 fail, 0 skipped.
+
 ## v2.0.4 (Image pipeline)
 
 Image generation now runs through 9Router only, and the web UI can show the result.
