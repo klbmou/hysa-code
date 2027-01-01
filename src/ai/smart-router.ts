@@ -579,6 +579,15 @@ Previous partial response: ${partialTokens.slice(0, 500)}`;
           if (cat === 'rate_limit' && first.provider !== 'ninerouter') {
             markProviderCooldown(first.provider, `${first.provider} streaming failed with rate_limit; switching providers on the next request`, Math.max(cooldownSec, 120), cat);
           }
+          if (cat === 'invalid_key') {
+            // Missing/invalid key (e.g. openai_router 401 Missing API key): cooldown immediately, no same-model retry.
+            markModelCooldown(first.provider, first.model, errMsg, cooldownSec, cat);
+            if (first.provider !== 'ninerouter') {
+              markProviderCooldown(first.provider, `${first.provider} API key is invalid or missing; skipping provider`, Math.max(cooldownSec, 300), cat);
+            }
+            addFallbackEvent(first.provider, '', `${first.provider} invalid key; provider cooldown active`);
+            console.log(`  ${first.label} invalid key. Skipping same-model retry; provider cooldown active.`);
+          } else {
           console.log(`  Stream ${first.label} failed (${cat}). Retrying same model non-stream...`);
 
           // Retry the SAME model non-stream before trying other models/fallbacks
@@ -614,6 +623,7 @@ Previous partial response: ${partialTokens.slice(0, 500)}`;
           } catch (nsErr) {
             const nsMsg = (nsErr as Error).message || '';
             console.log(`  Non-stream retry of ${first.label} also failed: ${nsMsg.slice(0, 200)}`);
+          }
           }
         }
       }

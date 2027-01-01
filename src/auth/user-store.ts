@@ -151,25 +151,9 @@ export async function verifyPasswordAsync(password: string, saltHex: string, exp
 }
 
 // Back-compat sync wrappers (NOT for request handlers). Kept for legacy tests; prefer async.
-export function hashPassword(password: string, saltHex?: string): { hash: string; salt: string } {
-  if (typeof password !== 'string' || password.length < PASSWORD_MIN) throw new Error('Password must be at least 8 characters');
-  if (password.length > PASSWORD_MAX) throw new Error('Password is too long');
-  const salt = saltHex || crypto.randomBytes(16).toString('hex');
-  const derived = crypto.scryptSync(password, salt, SCRYPT_PARAMS.keyLen, { N: SCRYPT_PARAMS.N, r: SCRYPT_PARAMS.r, p: SCRYPT_PARAMS.p });
-  return { hash: derived.toString('hex'), salt };
-}
+// Sync hash/verify removed: request paths must use hashPasswordAsync/verifyPasswordAsync.
 
-export function verifyPassword(password: string, saltHex: string, expectedHashHex: string): boolean {
-  try {
-    if (typeof password !== 'string' || password.length === 0 || password.length > PASSWORD_MAX) return false;
-    const derived = crypto.scryptSync(password, saltHex, SCRYPT_PARAMS.keyLen, { N: SCRYPT_PARAMS.N, r: SCRYPT_PARAMS.r, p: SCRYPT_PARAMS.p });
-    const expected = Buffer.from(expectedHashHex, 'hex');
-    if (derived.length !== expected.length) return false;
-    return crypto.timingSafeEqual(derived, expected);
-  } catch {
-    return false;
-  }
-}
+// (removed sync verifyPassword)
 
 function hashSessionToken(token: string): string {
   return crypto.createHash('sha256').update(token).digest('hex');
