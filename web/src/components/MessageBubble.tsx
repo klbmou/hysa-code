@@ -78,6 +78,8 @@ interface MessageBubbleProps {
   className?: string;
   sources?: Source[];
   activitySteps?: ActivityStepInfo[];
+  onRegenerate?: () => void;
+  durationMs?: number;
 }
 
 const PIPELINE_STAGE_TEXT: Record<string, string> = {
@@ -493,17 +495,23 @@ export default function MessageBubble({ kind, content, attachments, onCopy, sour
   if (streaming && !contentStr && kind === 'assistant') {
     return (
       <div className={`msg-row assistant${className ? ` ${className}` : ''}`}>
-        <div className="assistant-inner">
-          {visibleActivitySteps.length > 0 ? <ActivityLog steps={visibleActivitySteps} streaming /> : (
-            <div className="activity-log" dir="auto" aria-live="polite"><span className="thinking-line">Thinking...</span></div>
-          )}
-          <div className="assistant-block">
-            {sourceFiles && <div className="msg-attach-source">Using {sourceFiles}</div>}
-            <div className="assistant-bubble streaming">
-              <div className="assistant-content" />
+          <div className="assistant-inner">
+            {visibleActivitySteps.length > 0 ? <ActivityLog steps={visibleActivitySteps} streaming /> : (
+              <div className="activity-log" dir="auto" aria-live="polite">
+                <span className="msg-typing" aria-label="Thinking">
+                  <span className="msg-typing-dot" />
+                  <span className="msg-typing-dot" />
+                  <span className="msg-typing-dot" />
+                </span>
+              </div>
+            )}
+            <div className="assistant-block">
+              {sourceFiles && <div className="msg-attach-source">Using {sourceFiles}</div>}
+              <div className="assistant-bubble streaming">
+                <div className="assistant-content" />
+              </div>
             </div>
           </div>
-        </div>
       </div>
     );
   }

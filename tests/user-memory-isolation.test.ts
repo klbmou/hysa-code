@@ -16,25 +16,25 @@ test('user store + per-user memory isolation', async (tctx) => {
   const store = await import('../src/auth/user-store.ts');
   const mem = await import('../src/auth/user-memory.ts');
 
-  await tctx.test('passwords are hashed with scrypt and verified with timing-safe compare', async () => {
-    const { hash, salt } = store.hashPassword('super-secret-123');
+  await tctx.test('passwords are hashed with async scrypt and verified with timing-safe compare', async () => {
+    const { hash, salt, params } = await store.hashPasswordAsync('super-secret-123');
     assert.notEqual(hash, 'super-secret-123');
     assert.equal(hash.length, 128); // 64 bytes hex
     assert.equal(salt.length, 32); // 16 bytes hex
-    assert.equal(store.verifyPassword('super-secret-123', salt, hash), true);
-    assert.equal(store.verifyPassword('wrong-password', salt, hash), false);
+    assert.equal(await store.verifyPasswordAsync('super-secret-123', salt, hash, params), true);
+    assert.equal(await store.verifyPasswordAsync('wrong-password', salt, hash, params), false);
 
     process.env.HYSA_REGISTRATION = 'open';
     const a = await store.createUser({ email: 'a@example.com', password: 'password-a-123', displayName: 'Alice' });
     const b = await store.createUser({ email: 'b@example.com', password: 'password-b-123', displayName: 'Bob' });
     assert.notEqual(a.id, b.id);
     // stored record is hashed, not plaintext
-    const raw = JSON.parse(fs.readFileSync(path.join(dir, 'users.json'), 'utf8')) as Array<{email:string; passwordHash:string; salt:string}>;
+    const raw = JSON.parse(fs.readFileSync(path.join(dir, 'users.json'), 'utf8')) as Array<{email:string; passwordHash:string; salt:string; params?: any}>;
     const recA = raw.find(u => u.email === 'a@example.com');
     assert.ok(recA);
     assert.notEqual(recA!.passwordHash, 'password-a-123');
-    assert.equal(store.verifyPassword('password-a-123', recA!.salt, recA!.passwordHash), true);
-    assert.equal(store.verifyPassword('password-b-123', recA!.salt, recA!.passwordHash), false);
+    assert.equal(await store.verifyPasswordAsync('password-a-123', recA!.salt, recA!.passwordHash, recA!.params), true);
+    assert.equal(await store.verifyPasswordAsync('password-b-123', recA!.salt, recA!.passwordHash, recA!.params), false);
     process.env.HYSA_REGISTRATION = 'closed';
   });
 
