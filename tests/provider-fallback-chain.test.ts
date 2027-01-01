@@ -5,9 +5,9 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { createSingleClient } from '../src/ai/client-factory.js';
 import { createSmartRouter } from '../src/ai/smart-router.js';
 import { getCandidatesForTask } from '../src/ai/model-registry.js';
-import { getFallbackEvents, markModelCooldown, markProviderCooldown, resetHealth } from '../src/ai/model-health.js';
+import { clearFallbackEvents, clearRequestSkips, getFallbackEvents, isProviderOnCooldown, markModelCooldown, markProviderCooldown, resetHealth } from '../src/ai/model-health.js';
 import { clearNinerouterDiscoveryCache, hydrateNinerouterConfig } from '../src/ai/ninerouter.js';
-import { getProviderPreferenceForTask, providerModelHasActiveCredentials } from '../src/ai/provider-policy.js';
+import { getProviderPreferenceForTask, isProviderUsable, providerIsConfigured, providerModelHasActiveCredentials } from '../src/ai/provider-policy.js';
 import type { HysaConfig } from '../src/config/keys.js';
 
 function mockConfig(overrides: Partial<HysaConfig> = {}): HysaConfig {
@@ -206,6 +206,46 @@ describe('provider fallback chain', () => {
     assert.ok(order.indexOf('openai_router') < order.indexOf('ollama'));
   });
 
+  it('openai_router: empty key + reachable router = usable (local keyless 9Router)', () => {
+    const config = mockConfig({
+      currentProvider: 'openai_router',
+      currentModel: 'qw/qwen3-coder-plus',
+      apiKeys: {}, // no router key
+      openaiRouterBaseUrl: 'http://localhost:20128/v1',
+    });
+    assert.equal(providerIsConfigured('openai_router', config), true);
+    assert.equal(providerModelHasActiveCredentials('openai_router', 'qw/qwen3-coder-plus', config), true);
+    assert.equal(isProviderUsable('openai_router', config), true);
+  });
+
+  it('openai_router: invalid key causes provider cooldown on 401/403 (no churn)', async () => {
+    const server = createServer((req: IncomingMessage, res: ServerResponse) => {
+      const path = new URL(req.url || '/', 'http://localhost').pathname;
+      if (req.method === 'POST' && path === '/v1/chat/completions') {
+        return writeJson(res, 401, { error: { message: 'invalid key' } });
+      }
+      if (req.method === 'GET' && path === '/v1/models') {
+        return writeJson(res, 200, { data: [{ id: 'qw/qwen3-coder-plus' }] });
+      }
+      return writeJson(res, 404, { error: 'not found' });
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', () => resolve()));
+    const port = (server.address() as AddressInfo).port;
+    try {
+      const config = mockConfig({
+        currentProvider: 'openai_router',
+        currentModel: 'qw/qwen3-coder-plus',
+        apiKeys: { openai_router: 'bad-key' },
+        openaiRouterBaseUrl: `http://127.0.0.1:${port}/v1`,
+      });
+      const router = createSmartRouter(config);
+      await assert.rejects(() => router.sendMessage([{ role: 'user', content: 'hi' }], 'system'));
+      assert.ok(isProviderOnCooldown('openai_router'), 'provider should be on cooldown after invalid key');
+    } finally {
+      await close(server);
+    }
+  });
+
   it('prevents invalid openai/auto routing without OpenAI credentials', () => {
     const config = mockConfig({
       currentProvider: 'ninerouter',
@@ -217,19 +257,22 @@ describe('provider fallback chain', () => {
 
     assert.equal(providerModelHasActiveCredentials('ninerouter', 'openai/auto', config), false);
     assert.equal(providerModelHasActiveCredentials('ninerouter', 'auto', config), false);
-    assert.equal(providerModelHasActiveCredentials('openai_router', 'openai/gpt-4o-mini', config), false);
+    // openai_router key is optional when a base URL exists (local/keyless 9Router is valid);
+    // invalid/missing key is detected at request time (401/403) and triggers provider cooldown.
+    assert.equal(providerModelHasActiveCredentials('openai_router', 'openai/gpt-4o-mini', config), true);
 
     assert.throws(
       () => createSingleClient('ninerouter', 'auto', config.apiKeys, config.ollamaBaseUrl, undefined, undefined, config),
       /no active credentials/i,
     );
-    assert.throws(
+    // Keyless openai_router client is allowed when base URL is configured.
+    assert.doesNotThrow(
       () => createSingleClient('openai_router', 'openai/auto', config.apiKeys, config.ollamaBaseUrl, undefined, undefined, config),
-      /no active credentials/i,
     );
 
     const candidates = getCandidatesForTask('coding_qa', config, openChecker);
     assert.equal(candidates.some(c => c.provider === 'ninerouter' && (c.model === 'auto' || c.model.startsWith('openai/'))), false);
+    // openai_router may appear when base URL exists (key optional); no specific auto-model assertion.
   });
 
   it('discovers 9Router from localhost without a manual provider setting', async () => {

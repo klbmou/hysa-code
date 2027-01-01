@@ -498,7 +498,8 @@ describe('nagham controller', () => {
     process.env.OLLAMA_BASE_URL = 'http://127.0.0.1:1';
     try {
       const result = await generateNaghamReply({ message: 'hello' });
-      assert.ok([200, 503, 504].includes(result.status));
+      // 401 is valid when config resolves to a provider with invalid/missing key (categorized invalid_key).
+      assert.ok([200, 401, 503, 504].includes(result.status), `unexpected status ${result.status}`);
       assert.ok(/[\u0600-\u06FF]/.test(result.reply), 'friendly Arabic message');
       assert.ok(!/Error:|stack|9router|openrouter|ollama|ECONNREFUSED|at\s+/i.test(result.reply), 'no internals leaked');
       assert.ok(typeof result.requestId === 'string' && result.requestId.length > 0);

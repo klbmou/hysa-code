@@ -160,7 +160,9 @@ export function getProviderModels(provider: string, runtimeModels?: RuntimeProvi
 
 export function providerIsConfigured(provider: string, config: HysaConfig): boolean {
   const prov = provider as ProviderType;
-  if (prov === 'openai_router') return !!config.openaiRouterBaseUrl && !!config.apiKeys.openai_router?.trim();
+  // openai_router: base URL is required; API key is optional (local 9Router may run keyless).
+  // An invalid key is detected at request time (401/403) and triggers provider cooldown.
+  if (prov === 'openai_router') return !!config.openaiRouterBaseUrl;
   if (prov === 'anthropic_proxy') return !!config.anthropicProxyBaseUrl;
   if (prov === 'ninerouter') return !!config.ninerouterBaseUrl || config.ninerouterDiscovered === true;
   if (prov === 'ollama' || prov === 'local_openai' || prov === 'hysa_ai') return true;
@@ -186,8 +188,8 @@ export function providerModelHasActiveCredentials(provider: string, model: strin
   if (prov === 'opencode_zen') return !!config.apiKeys.opencode_zen;
 
   if (prov === 'openai_router') {
-    // Skip immediately when router key is missing (prevents 401 churn/fallback lag).
-    if (!config.apiKeys.openai_router?.trim()) return false;
+    // Key is optional for openai_router (local keyless 9Router). Reachability/auth
+    // failures are handled at request time with provider cooldown.
     return true;
   }
   if (prov === 'ninerouter') {

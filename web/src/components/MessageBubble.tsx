@@ -508,7 +508,8 @@ export default function MessageBubble({ kind, content, attachments, onCopy, sour
     );
   }
 
-  if (ghost) return null;
+  // HARD KILL-SWITCH FOR GHOST ARTIFACT
+  if (isGhostContent(contentStr)) { return null; }
   if (!contentStr && kind !== 'user') return null;
 
   if (kind === 'assistant') {
