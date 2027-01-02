@@ -131,12 +131,12 @@ export interface ActivityEventPayload {
 }
 
 export const ACTIVITY_PHASES: ActivityPhaseDef[] = [
-  { step: 'INTENT_DETECTED', index: 1, label: 'ØªØ­Ù„ÙŠÙ„ Ù†ÙˆØ¹ Ø§Ù„Ø·Ù„Ø¨ ÙˆØ§Ù„ØªØ¹Ø±Ù Ø¹Ù„Ù‰ Ø§Ù„Ù†ÙŠØ©...' },
-  { step: 'KNOWLEDGE_FETCH', index: 2, label: 'Ø¬Ù„Ø¨ Ø§Ù„Ù‚ÙˆØ§Ù„Ø¨ Ø§Ù„Ø°Ù‡Ø¨ÙŠØ© ÙˆØªØ¬Ù‡ÙŠØ² Ø§Ù„Ø¯Ø³ØªÙˆØ± Ø§Ù„Ù…Ø¹Ù…Ø§Ø±ÙŠ...' },
-  { step: 'WORKSPACE_CONTEXT', index: 3, label: 'Ù‚Ø±Ø§Ø¡Ø© Ø³ÙŠØ§Ù‚ Ø§Ù„Ù…Ø¬Ù„Ø¯ ÙˆØ§Ù„Ù…Ù„ÙØ§Øª Ø§Ù„Ù…Ø±ÙÙ‚Ø©...' },
+  { step: 'INTENT_DETECTED', index: 1, label: 'تحليل نوع الطلب والتعرف على النية...' },
+  { step: 'KNOWLEDGE_FETCH', index: 2, label: 'جلب القوالب الذهبية وتجهيز الدستور المعماري...' },
+  { step: 'WORKSPACE_CONTEXT', index: 3, label: 'قراءة سياق المجلد والملفات المرفقة...' },
   { step: 'THINKING_PLAN', index: 4, label: 'Planning...' },
-  { step: 'CODE_GENERATION', index: 5, label: 'ØªÙˆÙ„ÙŠØ¯ Ø§Ù„ÙƒÙˆØ¯ ÙˆØ¨Ù†Ø§Ø¡ Ø§Ù„Ù…Ù„ÙØ§Øª...' },
-  { step: 'ENHANCER_APPLIED', index: 6, label: 'ØªØ·Ø¨ÙŠÙ‚ Ø§Ù„ØªØ­Ø³ÙŠÙ†Ø§Øª Ø§Ù„Ø¨ØµØ±ÙŠØ© ÙˆØ§Ù„ØµÙˆØªÙŠØ©...' },
+  { step: 'CODE_GENERATION', index: 5, label: 'توليد الكود وبناء الملفات...' },
+  { step: 'ENHANCER_APPLIED', index: 6, label: 'تطبيق التحسينات البصرية والصوتية...' },
 ];
 
 /**
@@ -715,26 +715,26 @@ function getVisionFallbackErrorMessage(
   }
 
   if (lang === 'arabic') {
-    let msg = 'Ù„Ù… Ø£Ø³ØªØ·Ø¹ ØªØ­Ù„ÙŠÙ„ Ø§Ù„ØµÙˆØ±Ø© Ø§Ù„Ø¢Ù†.';
+    let msg = 'لم أستطع تحليل الصورة الآن.';
     if (failures.length === 0) {
-      msg += ' Ù„Ø§ ØªÙˆØ¬Ø¯ Ù†Ù…Ø§Ø°Ø¬ Ø±Ø¤ÙŠØ© Ù…ÙØ¹Ù‘Ù„Ø©. ÙØ¹Ù‘Ù„ Gemini Ø£Ùˆ OpenRouter Vision Ø£Ùˆ ØºÙŠÙ‘Ø± Ø¥Ù„Ù‰ Ù…Ø²ÙˆØ¯ ÙŠØ¯Ø¹Ù… Ø§Ù„Ø±Ø¤ÙŠØ©.';
+      msg += ' لا يوجد موديل رؤية مُفعّل. فعّل Gemini أو OpenRouter Vision أو بدّل إلى موديل يدعم الرؤية.';
     } else if (allInvalidKey) {
-      msg += ' Ù…ÙØªØ§Ø­ API Ù„Ø®Ø¯Ù…Ø§Øª Ø§Ù„Ø±Ø¤ÙŠØ© ØºÙŠØ± ØµØ­ÙŠØ­. ØªØ­Ù‚Ù‚ Ù…Ù† Ù…ÙØ§ØªÙŠØ­ API ÙÙŠ Ø§Ù„Ø¥Ø¹Ø¯Ø§Ø¯Ø§Øª.';
+      msg += ' مفتاح API لموديلات الرؤية غير صالح. تحقّق من مفاتيح API في الإعدادات.';
     } else if (allRateLimit) {
-      msg += ' Ø¬Ù…ÙŠØ¹ Ù†Ù…Ø§Ø°Ø¬ Ø§Ù„Ø±Ø¤ÙŠØ© Ø§Ù„Ù…ØªØ§Ø­Ø© ÙˆØµÙ„Øª Ø¥Ù„Ù‰ Ø§Ù„Ø­Ø¯ Ø§Ù„ÙŠÙˆÙ…ÙŠ Ø£Ùˆ Ù…Ø¹Ø¯Ù‘Ù„ Ø§Ù„Ø§Ø³ØªØ®Ø¯Ø§Ù…. Ø¬Ø±Ù‘Ø¨ Ø¨Ø¹Ø¯ Ù‚Ù„ÙŠÙ„ Ø£Ùˆ Ø¬Ø±Ù‘Ø¨ Ù…Ø²ÙˆØ¯ Ø±Ø¤ÙŠØ© Ø¢Ø®Ø±.';
+      msg += ' جميع موديلات الرؤية المتاحة وصلت إلى حد الاستخدام أو مستهلكة الحصة. جرّب بعد قليل أو بدّل إلى موديل رؤية آخر.';
     } else if (allTimeout) {
-      msg += ' Ù„Ù… ØªØ³ØªØ¬Ø¨ Ù†Ù…Ø§Ø°Ø¬ Ø§Ù„Ø±Ø¤ÙŠØ© Ø®Ù„Ø§Ù„ Ø§Ù„Ù…Ù‡Ù„Ø© Ø§Ù„Ø²Ù…Ù†ÙŠØ©. Ù‚Ø¯ ØªÙƒÙˆÙ† Ø§Ù„Ø´Ø¨ÙƒØ© Ø¨Ø·ÙŠØ¦Ø© Ø£Ùˆ Ø§Ù„Ù…Ø²ÙˆØ¯ ØºÙŠØ± Ù…ØªØ§Ø­. Ø¬Ø±Ù‘Ø¨ Ø¨Ø¹Ø¯ Ù‚Ù„ÙŠÙ„.';
+      msg += ' لم تستجب موديلات الرؤية خلال المهلة المحددة. قد تكون الشبكة بطيئة أو الموديل غير متاح. جرّب بعد قليل.';
     } else if (allUnavailable) {
-      msg += ' Ù†Ù…Ø§Ø°Ø¬ Ø§Ù„Ø±Ø¤ÙŠØ© Ø§Ù„Ù…ØªØ§Ø­Ø© ØºÙŠØ± Ù…ØªÙˆÙØ±Ø© Ø­Ø§Ù„ÙŠÙ‹Ø§. Ø¬Ø±Ù‘Ø¨ Ø¨Ø¹Ø¯ Ù‚Ù„ÙŠÙ„.';
+      msg += ' نماذج الرؤية المتاحة غير متوفرة حاليًا. جرّب بعد قليل.';
     } else {
-      msg += ' Ø¬Ù…ÙŠØ¹ Ù…Ø­Ø§ÙˆÙ„Ø§Øª Ù†Ù…Ø§Ø°Ø¬ Ø§Ù„Ø±Ø¤ÙŠØ© ÙØ´Ù„Øª. Ø¬Ø±Ù‘Ø¨ Ø¶Ø¨Ø· HYSA_VISION_MODEL=gemini/gemini-2.5-flash Ø£Ùˆ ØªØ£ÙƒØ¯ Ù…Ù† Ù…ÙØªØ§Ø­ API.';
+      msg += ' جميع محاولات موديلات الرؤية فشلت. جرّب تعيين HYSA_VISION_MODEL=gemini/gemini-2.5-flash أو تحقّق من مفاتيح API.';
     }
     if (failures.length > 0) {
-      msg += '\n\nØ§Ù„Ù…Ø­Ø§ÙˆÙ„Ø§Øª:\n' + failures.map(f => 'â€¢ ' + f.label + ' â€” ' + f.reason).join('\n');
+      msg += '\n\nالمحاولات:\n' + failures.map(f => '? ' + f.label + ' ? ' + f.reason).join('\n');
     }
     if (debug && failures.length > 0) {
-      msg += '\n\n(Ø§Ù„Ø¹Ø·Ù„: ' + actualReason + ')';
-      msg += '\n\nØªÙØ§ØµÙŠÙ„ Ø§Ù„Ø£Ø®Ø·Ø§Ø¡:\n' + failures.map(f => 'â€¢ ' + f.label + ' â€” ' + f.reason + (f.error ? '\n  â†³ ' + f.error : '')).join('\n');
+      msg += '\n\n(السبب: ' + actualReason + ')';
+      msg += '\n\nتفاصيل الأخطاء:\n' + failures.map(f => '? ' + f.label + ' ? ' + f.reason + (f.error ? '\n  ? ' + f.error : '')).join('\n');
     }
     return msg;
   }
@@ -989,7 +989,7 @@ export async function handleImagineRequest(
   const match = IMAGINE_PREFIX_RE.exec(userText || '');
   if (!match) return null;
   const prompt = match[1].trim();
-  if (!prompt) return { error: 'Ø§ÙƒØªØ¨ ÙˆØµÙ Ø§Ù„ØµÙˆØ±Ø© Ø¨Ø¹Ø¯ /imagine', code: 'IMAGE_BAD_PAYLOAD' };
+  if (!prompt) return { error: 'اكتب وصف الصورة بعد /imagine', code: 'IMAGE_BAD_PAYLOAD' };
   const result = await generateImage(prompt);
   return { imageUrl: result.imageUrl, error: result.error, code: result.code };
 }
