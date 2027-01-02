@@ -175,9 +175,14 @@ describe('Tool System', () => {
 
     it('command output is size-limited', async () => {
       const { runTool } = await import('../src/tools/registry.js');
-      const result = await runTool('run_command', { command: 'cmd /c "echo a&echo b&echo c&echo d&echo e&echo f&echo g"' }, { cwd: CWD, approved: true, source: 'test' });
+      const cmd = process.platform === 'win32'
+        ? 'cmd /c "for /L %i in (1,1,400) do @echo line-%i-padding-padding-padding-padding-padding"'
+        : "node -e \"process.stdout.write('x'.repeat(6000))\"";
+      const result = await runTool('run_command', { command: cmd }, { cwd: CWD, approved: true, source: 'test' });
       assert.ok(result.ok);
       assert.ok(typeof result.output.stdout === 'string');
+      assert.ok(result.output.stdout.length <= 5000);
+      assert.equal(result.output.truncated, true);
     });
   });
 
