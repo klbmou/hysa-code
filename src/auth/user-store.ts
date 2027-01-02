@@ -199,7 +199,7 @@ export async function createUser(input: { email: string; password: string; displ
   const email = normalizeEmail(String(input.email || ''));
   const displayName = String(input.displayName || '').trim().slice(0, 60) || email.split('@')[0] || 'User';
   const password = String(input.password || '');
-  if (!email || !/^[^s@]+@[^s@]+.[^s@]+$/.test(email)) throw new Error('Invalid registration');
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error('Invalid registration');
   if (password.length < PASSWORD_MIN || password.length > PASSWORD_MAX) throw new Error('Invalid registration');
   return withLock(usersFile(), async () => {
     const users = listUsers();

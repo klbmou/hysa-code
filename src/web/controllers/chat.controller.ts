@@ -1,4 +1,4 @@
-import { evaluateAnswerQuality } from '../../ai/answer-quality.js';
+﻿import { evaluateAnswerQuality } from '../../ai/answer-quality.js';
 import { getOrCreateWebSession } from '../../brain/web-session.js';
 import { resolve, normalize, relative } from 'node:path';
 import { loadConfig, saveConfig, PROVIDER_DEFAULTS, PROVIDER_TIERS, PROVIDER_MODELS, TIER_LABELS, LOCAL_FREE_PROVIDERS, COMPACT_PROMPT_PROVIDERS, getDefaultProviderFromEnv } from '../../config/keys.js';
@@ -23,7 +23,8 @@ import { providerModelHasActiveCredentials, shouldInjectProjectContext } from '.
 import { clearNinerouterDiscoveryCache, hydrateNinerouterConfig } from '../../ai/ninerouter.js';
 import { rankFiles } from '../../context/ranker.js';
 import { decideProjectMode } from '../../context/project-router.js';
-import { getYolo, setYolo, getProviderHealth } from '../../utils/session.js';
+import { getYolo, getProviderHealth } from '../../utils/session.js';
+import { isLocalRequest } from '../security.js';
 import { toHealthSummary, getLastError, getLastFallbackUsed, getFallbackEvents, getLastSuccessfulProvider, getLastSuccessfulModel, getAllHealth, isProviderOnCooldown, recordRequestLatency, recordRecoverySuccess } from '../../ai/model-health.js';
 import { detectSecrets } from '../../utils/secrets.js';
 import { translateCommand, shellInfo } from '../../utils/shell.js';
@@ -102,9 +103,9 @@ function scheduleMemoryLearn(userId: string | undefined, enabled: boolean, userM
 
 let apiRequestCounter = 0;
 
-// ── Real-time activity stream (step progression) ───────────────────────────
+// â”€â”€ Real-time activity stream (step progression) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 // Structured lifecycle phases dispatched to the SSE/streaming connection so the
-// frontend can render a live step-progression feed (in-progress spinner → green
+// frontend can render a live step-progression feed (in-progress spinner â†’ green
 // checkmark) instead of a static typing indicator.
 
 export type ActivityStepKey =
@@ -186,7 +187,7 @@ function emitStreamToken(writeEvent: (event: string) => void, text: string): voi
 
 export const MAX_AGENT_STEPS = 8;
 
-// ── Shared search patterns (used by both streaming and non-streaming paths) ──
+// â”€â”€ Shared search patterns (used by both streaming and non-streaming paths) â”€â”€
 const SEARCH_PATTERNS = [
   /^hysa\s+(?:search|websearch)\s+"(.+?)"$/i,
   /^hysa\s+(?:search|websearch)\s+'(.+?)'$/i,
@@ -197,38 +198,38 @@ const SEARCH_PATTERNS = [
   /^(?:how\s+many\s+(?:subscribers|followers|views|likes)\s+(?:does|has|is)\s+)/i,
   /^(?:what\s+is\s+(?:the\s+)?(?:current|today'?s|this\s+(?:week|month|year)'?s)\s+)/i,
   /^(?:where\s+can\s+(?:I|we)\s+(?:watch|find|get)\s+)/i,
-  /^(?:ابحث\s+في\s+(?:الانترنت|الإنترنت|النت)\s+(?:عن\s+)?)(.+)/i,
-  /^(?:ابحث\s+(?:لي\s+)?عن\s+)(.+)/i,
-  /^(?:ابحث\s+(?:عنه|عنها|عنهم|عنك))(?:\s+في\s+(?:الانترنت|الإنترنت|النت))?(?:\s+(.+))?/i,
-  /^(?:دور\s+(?:عليها|عليه|عليهم|عليك))(?:\s+في\s+(?:الانترنت|الإنترنت|النت))?(?:\s+(.+))?/i,
-  /^(?:شوف|فتش)\s+(?:عليها|عليه|عليهم|عليك)(?:\s+في\s+(?:الانترنت|الإنترنت|النت))?(?:\s+(.+))?/i,
-  /^(?:دور|فتش)\s+(?:في\s+)?(?:غوغل|جوجل)\s+(?:عن\s+)?(.+)/i,
-  /^(?:شوف|فتش)\s+(?:في\s+)?(?:النت|الانترنت|الإنترنت)\s+(?:عن\s+)?(.+)/i,
-  /^(?:هات\s+مصادر|أعطني\s+روابط|اعطني\s+روابط|هات\s+روابط)(?:\s+(?:عن|حول)\s+(.+))?/i,
-  /^(?:اعطني|أعطني)\s+(?:مصادر|معلومة)\s+(?:عن|حول)\s+(.+)/i,
-  /^(?:مصادر\s+|روابط\s+)(?:عن|حول)\s+(.+)/i,
-  /^(?:آخر\s+أخبار\s+)(.+)/i,
-  /^(?:هل\s+هذا\s+صحيح\s+(?:الآن|حاليا|حالياً)?)/i,
-  /^(?:ما\s+هو\s+(?:آخر|أحدث)\s+)/i,
-  /^(?:من\s+أين\s+أتيت\s+)/i,
-  /^(?:هل\s+هذه\s+المعلومة\s+محدثة)/i,
-  /^(?:هل\s+عندك\s+معلومات\s+(?:عن|حول)\s+)(.+)/i,
-  /^(?:دور\s+(?:لي\s+)?(?:على\s+)?)(.+)/i,
-  /^(?:كم\s+(?:عدد\s+)?(?:مشترك|مشتركين|متابع|متابعين|مشاهدة|مشاهدات)\s+)/i,
-  /^(?:كم\s+لديه\s+من\s+(?:متابع|مشترك|مشتركين|متابعين))/i,
-  /^(?:ابحث\s+عن\s+آخر\s+إحصائيات|آخر\s+إحصائيات\s+)/i,
-  /^(?:ما\s+(?:آخر|أحدث)\s+أخبار\s+)/i,
-  /^من\s+هو\s+(.+)/i,
-  /^من\s+هذه\s+(.+)/i,
-  /^(?:كم\s+عدد\s+مشتركين?\s+.+|كم\s+متابعين?\s+.+|كم\s+مشترك\s+.+)/i,
-  /^.+\s+(?:على|في)\s+(?:اليوتيوب|يوتيوب|انستغرام|تيك\s*توك|تويتر|فيسبوك)/i,
-  /^(?:و?كم\s+عند(?:ه|ها|هم)\s+.+|و?كم\s+لديه\s+.+|و?كم\s+يتابع\s+.+)/i,
+  /^(?:Ø§Ø¨Ø­Ø«\s+ÙÙŠ\s+(?:Ø§Ù„Ø§Ù†ØªØ±Ù†Øª|Ø§Ù„Ø¥Ù†ØªØ±Ù†Øª|Ø§Ù„Ù†Øª)\s+(?:Ø¹Ù†\s+)?)(.+)/i,
+  /^(?:Ø§Ø¨Ø­Ø«\s+(?:Ù„ÙŠ\s+)?Ø¹Ù†\s+)(.+)/i,
+  /^(?:Ø§Ø¨Ø­Ø«\s+(?:Ø¹Ù†Ù‡|Ø¹Ù†Ù‡Ø§|Ø¹Ù†Ù‡Ù…|Ø¹Ù†Ùƒ))(?:\s+ÙÙŠ\s+(?:Ø§Ù„Ø§Ù†ØªØ±Ù†Øª|Ø§Ù„Ø¥Ù†ØªØ±Ù†Øª|Ø§Ù„Ù†Øª))?(?:\s+(.+))?/i,
+  /^(?:Ø¯ÙˆØ±\s+(?:Ø¹Ù„ÙŠÙ‡Ø§|Ø¹Ù„ÙŠÙ‡|Ø¹Ù„ÙŠÙ‡Ù…|Ø¹Ù„ÙŠÙƒ))(?:\s+ÙÙŠ\s+(?:Ø§Ù„Ø§Ù†ØªØ±Ù†Øª|Ø§Ù„Ø¥Ù†ØªØ±Ù†Øª|Ø§Ù„Ù†Øª))?(?:\s+(.+))?/i,
+  /^(?:Ø´ÙˆÙ|ÙØªØ´)\s+(?:Ø¹Ù„ÙŠÙ‡Ø§|Ø¹Ù„ÙŠÙ‡|Ø¹Ù„ÙŠÙ‡Ù…|Ø¹Ù„ÙŠÙƒ)(?:\s+ÙÙŠ\s+(?:Ø§Ù„Ø§Ù†ØªØ±Ù†Øª|Ø§Ù„Ø¥Ù†ØªØ±Ù†Øª|Ø§Ù„Ù†Øª))?(?:\s+(.+))?/i,
+  /^(?:Ø¯ÙˆØ±|ÙØªØ´)\s+(?:ÙÙŠ\s+)?(?:ØºÙˆØºÙ„|Ø¬ÙˆØ¬Ù„)\s+(?:Ø¹Ù†\s+)?(.+)/i,
+  /^(?:Ø´ÙˆÙ|ÙØªØ´)\s+(?:ÙÙŠ\s+)?(?:Ø§Ù„Ù†Øª|Ø§Ù„Ø§Ù†ØªØ±Ù†Øª|Ø§Ù„Ø¥Ù†ØªØ±Ù†Øª)\s+(?:Ø¹Ù†\s+)?(.+)/i,
+  /^(?:Ù‡Ø§Øª\s+Ù…ØµØ§Ø¯Ø±|Ø£Ø¹Ø·Ù†ÙŠ\s+Ø±ÙˆØ§Ø¨Ø·|Ø§Ø¹Ø·Ù†ÙŠ\s+Ø±ÙˆØ§Ø¨Ø·|Ù‡Ø§Øª\s+Ø±ÙˆØ§Ø¨Ø·)(?:\s+(?:Ø¹Ù†|Ø­ÙˆÙ„)\s+(.+))?/i,
+  /^(?:Ø§Ø¹Ø·Ù†ÙŠ|Ø£Ø¹Ø·Ù†ÙŠ)\s+(?:Ù…ØµØ§Ø¯Ø±|Ù…Ø¹Ù„ÙˆÙ…Ø©)\s+(?:Ø¹Ù†|Ø­ÙˆÙ„)\s+(.+)/i,
+  /^(?:Ù…ØµØ§Ø¯Ø±\s+|Ø±ÙˆØ§Ø¨Ø·\s+)(?:Ø¹Ù†|Ø­ÙˆÙ„)\s+(.+)/i,
+  /^(?:Ø¢Ø®Ø±\s+Ø£Ø®Ø¨Ø§Ø±\s+)(.+)/i,
+  /^(?:Ù‡Ù„\s+Ù‡Ø°Ø§\s+ØµØ­ÙŠØ­\s+(?:Ø§Ù„Ø¢Ù†|Ø­Ø§Ù„ÙŠØ§|Ø­Ø§Ù„ÙŠØ§Ù‹)?)/i,
+  /^(?:Ù…Ø§\s+Ù‡Ùˆ\s+(?:Ø¢Ø®Ø±|Ø£Ø­Ø¯Ø«)\s+)/i,
+  /^(?:Ù…Ù†\s+Ø£ÙŠÙ†\s+Ø£ØªÙŠØª\s+)/i,
+  /^(?:Ù‡Ù„\s+Ù‡Ø°Ù‡\s+Ø§Ù„Ù…Ø¹Ù„ÙˆÙ…Ø©\s+Ù…Ø­Ø¯Ø«Ø©)/i,
+  /^(?:Ù‡Ù„\s+Ø¹Ù†Ø¯Ùƒ\s+Ù…Ø¹Ù„ÙˆÙ…Ø§Øª\s+(?:Ø¹Ù†|Ø­ÙˆÙ„)\s+)(.+)/i,
+  /^(?:Ø¯ÙˆØ±\s+(?:Ù„ÙŠ\s+)?(?:Ø¹Ù„Ù‰\s+)?)(.+)/i,
+  /^(?:ÙƒÙ…\s+(?:Ø¹Ø¯Ø¯\s+)?(?:Ù…Ø´ØªØ±Ùƒ|Ù…Ø´ØªØ±ÙƒÙŠÙ†|Ù…ØªØ§Ø¨Ø¹|Ù…ØªØ§Ø¨Ø¹ÙŠÙ†|Ù…Ø´Ø§Ù‡Ø¯Ø©|Ù…Ø´Ø§Ù‡Ø¯Ø§Øª)\s+)/i,
+  /^(?:ÙƒÙ…\s+Ù„Ø¯ÙŠÙ‡\s+Ù…Ù†\s+(?:Ù…ØªØ§Ø¨Ø¹|Ù…Ø´ØªØ±Ùƒ|Ù…Ø´ØªØ±ÙƒÙŠÙ†|Ù…ØªØ§Ø¨Ø¹ÙŠÙ†))/i,
+  /^(?:Ø§Ø¨Ø­Ø«\s+Ø¹Ù†\s+Ø¢Ø®Ø±\s+Ø¥Ø­ØµØ§Ø¦ÙŠØ§Øª|Ø¢Ø®Ø±\s+Ø¥Ø­ØµØ§Ø¦ÙŠØ§Øª\s+)/i,
+  /^(?:Ù…Ø§\s+(?:Ø¢Ø®Ø±|Ø£Ø­Ø¯Ø«)\s+Ø£Ø®Ø¨Ø§Ø±\s+)/i,
+  /^Ù…Ù†\s+Ù‡Ùˆ\s+(.+)/i,
+  /^Ù…Ù†\s+Ù‡Ø°Ù‡\s+(.+)/i,
+  /^(?:ÙƒÙ…\s+Ø¹Ø¯Ø¯\s+Ù…Ø´ØªØ±ÙƒÙŠÙ†?\s+.+|ÙƒÙ…\s+Ù…ØªØ§Ø¨Ø¹ÙŠÙ†?\s+.+|ÙƒÙ…\s+Ù…Ø´ØªØ±Ùƒ\s+.+)/i,
+  /^.+\s+(?:Ø¹Ù„Ù‰|ÙÙŠ)\s+(?:Ø§Ù„ÙŠÙˆØªÙŠÙˆØ¨|ÙŠÙˆØªÙŠÙˆØ¨|Ø§Ù†Ø³ØªØºØ±Ø§Ù…|ØªÙŠÙƒ\s*ØªÙˆÙƒ|ØªÙˆÙŠØªØ±|ÙÙŠØ³Ø¨ÙˆÙƒ)/i,
+  /^(?:Ùˆ?ÙƒÙ…\s+Ø¹Ù†Ø¯(?:Ù‡|Ù‡Ø§|Ù‡Ù…)\s+.+|Ùˆ?ÙƒÙ…\s+Ù„Ø¯ÙŠÙ‡\s+.+|Ùˆ?ÙƒÙ…\s+ÙŠØªØ§Ø¨Ø¹\s+.+)/i,
   /^(?:what\s+(?:is\s+the\s+)?(?:subscriber|follower|viewer)\s+count\s+(?:of|for)\s+.+|how\s+many\s+(?:subscribers?|followers?)\s+(?:does|has)\s+.+)/i,
 ];
 
-// ── Stats follow-up detection for contextual search ──
+// â”€â”€ Stats follow-up detection for contextual search â”€â”€
 
-const STATS_FOLLOWUP_RE = /^(?:و?كم|كم\s+(?:عدد|عنده|لديه|يتابع|متابع)?|على\s+(?:اليوتيوب|يوتيوب|انستغرام|تيك\s*توك|تويتر|فيسبوك|انستا)|في\s+(?:اليوتيوب|يوتيوب|انستغرام|تيك\s*توك|تويتر|فيسبوك)|متابعيه|مشتركينه|حسابه|قناته|اليوتيوب|يوتيوب|انستغرام|تيك\s*توك|followers?|subscribers?|youtube|instagram|tiktok)/i;
+const STATS_FOLLOWUP_RE = /^(?:Ùˆ?ÙƒÙ…|ÙƒÙ…\s+(?:Ø¹Ø¯Ø¯|Ø¹Ù†Ø¯Ù‡|Ù„Ø¯ÙŠÙ‡|ÙŠØªØ§Ø¨Ø¹|Ù…ØªØ§Ø¨Ø¹)?|Ø¹Ù„Ù‰\s+(?:Ø§Ù„ÙŠÙˆØªÙŠÙˆØ¨|ÙŠÙˆØªÙŠÙˆØ¨|Ø§Ù†Ø³ØªØºØ±Ø§Ù…|ØªÙŠÙƒ\s*ØªÙˆÙƒ|ØªÙˆÙŠØªØ±|ÙÙŠØ³Ø¨ÙˆÙƒ|Ø§Ù†Ø³ØªØ§)|ÙÙŠ\s+(?:Ø§Ù„ÙŠÙˆØªÙŠÙˆØ¨|ÙŠÙˆØªÙŠÙˆØ¨|Ø§Ù†Ø³ØªØºØ±Ø§Ù…|ØªÙŠÙƒ\s*ØªÙˆÙƒ|ØªÙˆÙŠØªØ±|ÙÙŠØ³Ø¨ÙˆÙƒ)|Ù…ØªØ§Ø¨Ø¹ÙŠÙ‡|Ù…Ø´ØªØ±ÙƒÙŠÙ†Ù‡|Ø­Ø³Ø§Ø¨Ù‡|Ù‚Ù†Ø§ØªÙ‡|Ø§Ù„ÙŠÙˆØªÙŠÙˆØ¨|ÙŠÙˆØªÙŠÙˆØ¨|Ø§Ù†Ø³ØªØºØ±Ø§Ù…|ØªÙŠÙƒ\s*ØªÙˆÙƒ|followers?|subscribers?|youtube|instagram|tiktok)/i;
 
 function detectStatsFollowUp(message: string, previousMessage?: string): string | null {
   const trimmed = message.trim();
@@ -240,18 +241,18 @@ function detectStatsFollowUp(message: string, previousMessage?: string): string 
   if (!previousMessage) return null;
   const prev = previousMessage.trim();
   if (prev.length > 100 || prev.startsWith('/')) return null;
-  const ignoreWords = /^(?:hi|hello|hey|thanks|ok|yes|no|مرحبا|شكرا|نعم|لا)$/i;
+  const ignoreWords = /^(?:hi|hello|hey|thanks|ok|yes|no|Ù…Ø±Ø­Ø¨Ø§|Ø´ÙƒØ±Ø§|Ù†Ø¹Ù…|Ù„Ø§)$/i;
   if (ignoreWords.test(prev)) return null;
   // Extract platform/stat context from current message
-  const platformMatch = trimmed.match(/(?:على|في)\s+(?:اليوتيوب|يوتيوب|انستغرام|تيك\s*توك|تويتر|فيسبوك|انستا)/i);
+  const platformMatch = trimmed.match(/(?:Ø¹Ù„Ù‰|ÙÙŠ)\s+(?:Ø§Ù„ÙŠÙˆØªÙŠÙˆØ¨|ÙŠÙˆØªÙŠÙˆØ¨|Ø§Ù†Ø³ØªØºØ±Ø§Ù…|ØªÙŠÙƒ\s*ØªÙˆÙƒ|ØªÙˆÙŠØªØ±|ÙÙŠØ³Ø¨ÙˆÙƒ|Ø§Ù†Ø³ØªØ§)/i);
   const platform = platformMatch ? platformMatch[0] : '';
-  const statType = /^(?:و?كم|كم\s+|followers?|subscribers?)/i.test(trimmed) ? 'عدد المشتركين' : '';
+  const statType = /^(?:Ùˆ?ÙƒÙ…|ÙƒÙ…\s+|followers?|subscribers?)/i.test(trimmed) ? 'Ø¹Ø¯Ø¯ Ø§Ù„Ù…Ø´ØªØ±ÙƒÙŠÙ†' : '';
   const query = `${prev} ${platform} ${statType}`.trim();
   console.log(`[WebSearch] statsFollowUp: message="${trimmed}" prev="${prev}" resolvedQuery="${query}"`);
   return query;
 }
 
-// ── Language detection ──────────────────────────────────
+// â”€â”€ Language detection â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 const ARABIC_PATTERN = /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
 
@@ -274,7 +275,7 @@ function injectLanguageInstruction(messages: { role: string; content: string | a
   return;
 }
 
-// ── Simple question detection ──────────────────────────
+// â”€â”€ Simple question detection â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 function isSimpleQuestion(text: string): boolean {
   const trimmed = text.trim().toLowerCase();
@@ -284,7 +285,7 @@ function isSimpleQuestion(text: string): boolean {
   return true;
 }
 
-// ── Project intent detection ─────────────────────────────
+// â”€â”€ Project intent detection â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 const PROJECT_INTENT_PATTERNS = [
   /(?:explain|describe|summarize|show|tell)\s+(?:me\s+)?(?:about\s+)?(?:the\s+)?(?:project|codebase|repo|app|structure|architecture)/i,
@@ -299,28 +300,28 @@ const PROJECT_INTENT_PATTERNS = [
   /(?:analyze|check|look\s+at)\s+(?:my|the|this)\s+(?:code|project|repo)/i,
   /tell\s+me\s+(?:about|what)\s+(?:this\s+)?(?:project|codebase|repo)\s+(?:does|is|contains)/i,
   // Arabic project intent patterns
-  /مشروع/u,
-  /ملفات?/u,
-  /افحص|فحص/u,
-  /راجع|مراجعة/u,
-  /حلل|تحليل/u,
-  /اقرأ|قراءة/u,
-  /الكود|كود/u,
-  /اختصر|تلخيص/u,
-  /التطبيق/u,
-  /بنية/u,
-  /واجهة/u,
-  /اختبارات?/u,
-  /أصلح|إصلاح/u,
-  /الأوامر|أمر/u,
+  /Ù…Ø´Ø±ÙˆØ¹/u,
+  /Ù…Ù„ÙØ§Øª?/u,
+  /Ø§ÙØ­Øµ|ÙØ­Øµ/u,
+  /Ø±Ø§Ø¬Ø¹|Ù…Ø±Ø§Ø¬Ø¹Ø©/u,
+  /Ø­Ù„Ù„|ØªØ­Ù„ÙŠÙ„/u,
+  /Ø§Ù‚Ø±Ø£|Ù‚Ø±Ø§Ø¡Ø©/u,
+  /Ø§Ù„ÙƒÙˆØ¯|ÙƒÙˆØ¯/u,
+  /Ø§Ø®ØªØµØ±|ØªÙ„Ø®ÙŠØµ/u,
+  /Ø§Ù„ØªØ·Ø¨ÙŠÙ‚/u,
+  /Ø¨Ù†ÙŠØ©/u,
+  /ÙˆØ§Ø¬Ù‡Ø©/u,
+  /Ø§Ø®ØªØ¨Ø§Ø±Ø§Øª?/u,
+  /Ø£ØµÙ„Ø­|Ø¥ØµÙ„Ø§Ø­/u,
+  /Ø§Ù„Ø£ÙˆØ§Ù…Ø±|Ø£Ù…Ø±/u,
 ];
 
 const PROJECT_SKIP_PATTERNS = [
-  /^(?:hi|hello|hey|yo|sup|salam|مرحبا|اهلا|شكرا|thanks?)\b/i,
+  /^(?:hi|hello|hey|yo|sup|salam|Ù…Ø±Ø­Ø¨Ø§|Ø§Ù‡Ù„Ø§|Ø´ÙƒØ±Ø§|thanks?)\b/i,
   /^(?:who|what|where|when|why|how)\s+(?:is|are|was|were|created|invented|discovered)\s+/i,
   /^(?:tell\s+me\s+about|who\s+is|what\s+is)\s+(?!the\s+project|this\s+project|the\s+code|the\s+repo)/i,
   /^(?:history\s+of|meaning\s+of|definition\s+of)/i,
-  /^(?:من\s+هو|ما\s+هي|ما\s+هو|اين|متى|كيف|لماذا)\s/i,
+  /^(?:Ù…Ù†\s+Ù‡Ùˆ|Ù…Ø§\s+Ù‡ÙŠ|Ù…Ø§\s+Ù‡Ùˆ|Ø§ÙŠÙ†|Ù…ØªÙ‰|ÙƒÙŠÙ|Ù„Ù…Ø§Ø°Ø§)\s/i,
 ];
 
 function detectProjectIntent(message: string): boolean {
@@ -332,7 +333,7 @@ function detectProjectIntent(message: string): boolean {
   return false;
 }
 
-// ── Timing helpers ────────────────────────────────────────
+// â”€â”€ Timing helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 interface TimingSpan {
   name: string;
@@ -515,6 +516,13 @@ export function normalizeAttachments(attachments?: AttachmentPayload[]): Attachm
   });
 }
 
+export function resolveRequestYoloMode(req: any, requestedYoloMode: unknown): boolean {
+  // Security: remote/proxied/public clients must never control privileged execution mode.
+  if (!isLocalRequest(req)) return false;
+  if (typeof requestedYoloMode === 'boolean') return requestedYoloMode;
+  return getYolo();
+}
+
 export function hasImageAttachments(attachments?: AttachmentPayload[]): boolean {
   if (!attachments || attachments.length === 0) return false;
   return attachments.some(a => {
@@ -623,7 +631,7 @@ async function getVisionFallbackCandidates(config: HysaConfig): Promise<{ provid
         console.log('[vision] candidate added (health-checked):', label);
         candidates.push({ provider: fb.provider, model: fb.model, label });
       } else {
-        // No health check cache yet — still add as last resort, but log warning
+        // No health check cache yet â€” still add as last resort, but log warning
         console.log('[vision] 9Router not yet health-checked, adding as fallback candidate');
         const label = `${PROVIDER_DEFAULTS[fb.provider]?.label || fb.provider} / ${fb.model}`;
         candidates.push({ provider: fb.provider, model: fb.model, label });
@@ -692,7 +700,7 @@ function getVisionFallbackErrorMessage(
 
   let actualReason: string;
   if (failures.length === 0) actualReason = 'no configured vision model';
-  else if (allTimeout) actualReason = 'all vision models timed out — network or provider too slow';
+  else if (allTimeout) actualReason = 'all vision models timed out â€” network or provider too slow';
   else if (allRateLimit) actualReason = 'rate-limited or quota exceeded on all vision models';
   else if (allInvalidKey) actualReason = 'invalid API key for all configured vision models';
   else if (allUnavailable) actualReason = 'all vision models are unavailable';
@@ -709,24 +717,24 @@ function getVisionFallbackErrorMessage(
   if (lang === 'arabic') {
     let msg = 'لم أستطع تحليل الصورة الآن.';
     if (failures.length === 0) {
-      msg += ' لا توجد نماذج رؤية مفعّلة. فعّل Gemini أو OpenRouter Vision أو غيّر إلى مزود يدعم الرؤية.';
+      msg += ' لا يوجد موديل رؤية مُفعّل. فعّل Gemini أو OpenRouter Vision أو بدّل إلى موديل يدعم الرؤية.';
     } else if (allInvalidKey) {
-      msg += ' مفتاح API لخدمات الرؤية غير صحيح. تحقق من مفاتيح API في الإعدادات.';
+      msg += ' مفتاح API لموديلات الرؤية غير صالح. تحقّق من مفاتيح API في الإعدادات.';
     } else if (allRateLimit) {
-      msg += ' جميع نماذج الرؤية المتاحة وصلت إلى الحد اليومي أو معدّل الاستخدام. جرّب بعد قليل أو جرّب مزود رؤية آخر.';
+      msg += ' جميع موديلات الرؤية المتاحة وصلت إلى حد الاستخدام أو مستهلكة الحصة. جرّب بعد قليل أو بدّل إلى موديل رؤية آخر.';
     } else if (allTimeout) {
-      msg += ' لم تستجب نماذج الرؤية خلال المهلة الزمنية. قد تكون الشبكة بطيئة أو المزود غير متاح. جرّب بعد قليل.';
+      msg += ' لم تستجب موديلات الرؤية خلال المهلة المحددة. قد تكون الشبكة بطيئة أو الموديل غير متاح. جرّب بعد قليل.';
     } else if (allUnavailable) {
       msg += ' نماذج الرؤية المتاحة غير متوفرة حاليًا. جرّب بعد قليل.';
     } else {
-      msg += ' جميع محاولات نماذج الرؤية فشلت. جرّب ضبط HYSA_VISION_MODEL=gemini/gemini-2.5-flash أو تأكد من مفتاح API.';
+      msg += ' جميع محاولات موديلات الرؤية فشلت. جرّب تعيين HYSA_VISION_MODEL=gemini/gemini-2.5-flash أو تحقّق من مفاتيح API.';
     }
     if (failures.length > 0) {
-      msg += '\n\nالمحاولات:\n' + failures.map(f => '• ' + f.label + ' — ' + f.reason).join('\n');
+      msg += '\n\nالمحاولات:\n' + failures.map(f => '? ' + f.label + ' ? ' + f.reason).join('\n');
     }
     if (debug && failures.length > 0) {
-      msg += '\n\n(العطل: ' + actualReason + ')';
-      msg += '\n\nتفاصيل الأخطاء:\n' + failures.map(f => '• ' + f.label + ' — ' + f.reason + (f.error ? '\n  ↳ ' + f.error : '')).join('\n');
+      msg += '\n\n(السبب: ' + actualReason + ')';
+      msg += '\n\nتفاصيل الأخطاء:\n' + failures.map(f => '? ' + f.label + ' ? ' + f.reason + (f.error ? '\n  ? ' + f.error : '')).join('\n');
     }
     return msg;
   }
@@ -746,44 +754,44 @@ function getVisionFallbackErrorMessage(
     msg += ' All vision model attempts failed. Try setting HYSA_VISION_MODEL=gemini/gemini-2.5-flash or check your API keys.';
   }
   if (failures.length > 0) {
-    msg += '\n\nTried:\n' + failures.map(f => '• ' + f.label + ' — ' + f.reason).join('\n');
+    msg += '\n\nTried:\n' + failures.map(f => 'â€¢ ' + f.label + ' â€” ' + f.reason).join('\n');
   }
   if (debug && failures.length > 0) {
     msg += '\n\n(Actual reason: ' + actualReason + ')';
-    msg += '\n\nDetailed errors:\n' + failures.map(f => '• ' + f.label + ' — ' + f.reason + (f.error ? '\n  ↳ ' + f.error : '')).join('\n');
+    msg += '\n\nDetailed errors:\n' + failures.map(f => 'â€¢ ' + f.label + ' â€” ' + f.reason + (f.error ? '\n  â†³ ' + f.error : '')).join('\n');
   }
   return msg;
 }
 
-// ── Friendly error messages (language-matched) ────────
+// â”€â”€ Friendly error messages (language-matched) â”€â”€â”€â”€â”€â”€â”€â”€
 
 const ERROR_MESSAGES: Record<string, { arabic: string; english: string }> = {
   rate_limit: {
-    arabic: 'لم أستطع إكمال الطلب الآن لأن المزود الحالي وصل إلى حد الاستخدام أو غير متاح. جرّب بعد قليل أو غيّر المزود من الإعدادات.',
+    arabic: 'Ù„Ù… Ø£Ø³ØªØ·Ø¹ Ø¥ÙƒÙ…Ø§Ù„ Ø§Ù„Ø·Ù„Ø¨ Ø§Ù„Ø¢Ù† Ù„Ø£Ù† Ø§Ù„Ù…Ø²ÙˆØ¯ Ø§Ù„Ø­Ø§Ù„ÙŠ ÙˆØµÙ„ Ø¥Ù„Ù‰ Ø­Ø¯ Ø§Ù„Ø§Ø³ØªØ®Ø¯Ø§Ù… Ø£Ùˆ ØºÙŠØ± Ù…ØªØ§Ø­. Ø¬Ø±Ù‘Ø¨ Ø¨Ø¹Ø¯ Ù‚Ù„ÙŠÙ„ Ø£Ùˆ ØºÙŠÙ‘Ø± Ø§Ù„Ù…Ø²ÙˆØ¯ Ù…Ù† Ø§Ù„Ø¥Ø¹Ø¯Ø§Ø¯Ø§Øª.',
     english: 'I couldn\'t complete the request because the current provider is rate-limited or unavailable. Try again shortly or switch providers.',
   },
   invalid_key: {
-    arabic: 'لم أستطع الاتصال بالمزود لأن مفتاح API غير صحيح. تحقق من المفتاح في الإعدادات أو جرّب مزود آخر.',
+    arabic: 'Ù„Ù… Ø£Ø³ØªØ·Ø¹ Ø§Ù„Ø§ØªØµØ§Ù„ Ø¨Ø§Ù„Ù…Ø²ÙˆØ¯ Ù„Ø£Ù† Ù…ÙØªØ§Ø­ API ØºÙŠØ± ØµØ­ÙŠØ­. ØªØ­Ù‚Ù‚ Ù…Ù† Ø§Ù„Ù…ÙØªØ§Ø­ ÙÙŠ Ø§Ù„Ø¥Ø¹Ø¯Ø§Ø¯Ø§Øª Ø£Ùˆ Ø¬Ø±Ù‘Ø¨ Ù…Ø²ÙˆØ¯ Ø¢Ø®Ø±.',
     english: 'I couldn\'t connect because the API key is invalid. Check your key in settings or try a different provider.',
   },
   timeout: {
-    arabic: 'لم يحصل رد من المزود خلال الوقت المحدد. المزود قد يكون بطيئًا أو غير متاح. جرّب بعد قليل أو استخدم مزود آخر.',
+    arabic: 'Ù„Ù… ÙŠØ­ØµÙ„ Ø±Ø¯ Ù…Ù† Ø§Ù„Ù…Ø²ÙˆØ¯ Ø®Ù„Ø§Ù„ Ø§Ù„ÙˆÙ‚Øª Ø§Ù„Ù…Ø­Ø¯Ø¯. Ø§Ù„Ù…Ø²ÙˆØ¯ Ù‚Ø¯ ÙŠÙƒÙˆÙ† Ø¨Ø·ÙŠØ¦Ù‹Ø§ Ø£Ùˆ ØºÙŠØ± Ù…ØªØ§Ø­. Ø¬Ø±Ù‘Ø¨ Ø¨Ø¹Ø¯ Ù‚Ù„ÙŠÙ„ Ø£Ùˆ Ø§Ø³ØªØ®Ø¯Ù… Ù…Ø²ÙˆØ¯ Ø¢Ø®Ø±.',
     english: 'The provider did not respond in time. It may be slow or unavailable. Try again shortly or use a different provider.',
   },
   network: {
-    arabic: 'تعذر الاتصال بالمزود بسبب مشكلة في الشبكة. تحقق من اتصال الإنترنت وجرّب مرة أخرى.',
+    arabic: 'ØªØ¹Ø°Ø± Ø§Ù„Ø§ØªØµØ§Ù„ Ø¨Ø§Ù„Ù…Ø²ÙˆØ¯ Ø¨Ø³Ø¨Ø¨ Ù…Ø´ÙƒÙ„Ø© ÙÙŠ Ø§Ù„Ø´Ø¨ÙƒØ©. ØªØ­Ù‚Ù‚ Ù…Ù† Ø§ØªØµØ§Ù„ Ø§Ù„Ø¥Ù†ØªØ±Ù†Øª ÙˆØ¬Ø±Ù‘Ø¨ Ù…Ø±Ø© Ø£Ø®Ø±Ù‰.',
     english: 'Could not reach the provider due to a network issue. Check your internet connection and try again.',
   },
   unavailable: {
-    arabic: 'المزود الحالي غير متاح حاليًا. جرّب بعد قليل أو غيّر المزود من الإعدادات.',
+    arabic: 'Ø§Ù„Ù…Ø²ÙˆØ¯ Ø§Ù„Ø­Ø§Ù„ÙŠ ØºÙŠØ± Ù…ØªØ§Ø­ Ø­Ø§Ù„ÙŠÙ‹Ø§. Ø¬Ø±Ù‘Ø¨ Ø¨Ø¹Ø¯ Ù‚Ù„ÙŠÙ„ Ø£Ùˆ ØºÙŠÙ‘Ø± Ø§Ù„Ù…Ø²ÙˆØ¯ Ù…Ù† Ø§Ù„Ø¥Ø¹Ø¯Ø§Ø¯Ø§Øª.',
     english: 'The current provider is not available right now. Try again shortly or switch providers.',
   },
   credential_error: {
-    arabic: 'المزود الحالي ليس لديه بيانات اعتماد صالحة للمهمة المطلوبة. جرّب مزودًا آخر أو تحقق من الإعدادات.',
+    arabic: 'Ø§Ù„Ù…Ø²ÙˆØ¯ Ø§Ù„Ø­Ø§Ù„ÙŠ Ù„ÙŠØ³ Ù„Ø¯ÙŠÙ‡ Ø¨ÙŠØ§Ù†Ø§Øª Ø§Ø¹ØªÙ…Ø§Ø¯ ØµØ§Ù„Ø­Ø© Ù„Ù„Ù…Ù‡Ù…Ø© Ø§Ù„Ù…Ø·Ù„ÙˆØ¨Ø©. Ø¬Ø±Ù‘Ø¨ Ù…Ø²ÙˆØ¯Ù‹Ø§ Ø¢Ø®Ø± Ø£Ùˆ ØªØ­Ù‚Ù‚ Ù…Ù† Ø§Ù„Ø¥Ø¹Ø¯Ø§Ø¯Ø§Øª.',
     english: 'The current provider does not have valid credentials for the requested task. Try a different provider or check the configuration.',
   },
   generic: {
-    arabic: 'حدث خطأ غير متوقع. جرّب بعد قليل أو غيّر المزود.',
+    arabic: 'Ø­Ø¯Ø« Ø®Ø·Ø£ ØºÙŠØ± Ù…ØªÙˆÙ‚Ø¹. Ø¬Ø±Ù‘Ø¨ Ø¨Ø¹Ø¯ Ù‚Ù„ÙŠÙ„ Ø£Ùˆ ØºÙŠÙ‘Ø± Ø§Ù„Ù…Ø²ÙˆØ¯.',
     english: 'An unexpected error occurred. Try again shortly or switch providers.',
   },
 };
@@ -943,7 +951,7 @@ function validateProviderConsistency(provider: string, model: string, taskKind?:
   
   // Hard validation: if provider-model pair shows selectedModel != actual upstream capability
   if (hasVisionCapability(provider, model) && taskKind !== 'image_vision' && taskKind !== undefined) {
-    // This is OK — vision-capable models can handle text
+    // This is OK â€” vision-capable models can handle text
   }
   
   return true;
@@ -1026,7 +1034,7 @@ function getLocalProviderHint(msg: string, provider: string): string | undefined
     return 'Ollama is not running locally. Start it with: ollama serve';
   }
   if (provider === 'local_openai' || lower.includes('lm studio') || lower.includes('local_openai')) {
-    return 'LM Studio is not running. Start LM Studio → Local Inference Server → Start';
+    return 'LM Studio is not running. Start LM Studio â†’ Local Inference Server â†’ Start';
   }
   if (provider === 'hysa_ai' || lower.includes('hysa ai')) {
     return 'HYSA AI is not running. Start it with: hysa-ai serve';
@@ -1064,7 +1072,7 @@ async function _handleChatStreamInternal(
   const imagineText = [...(req.messages || [])].reverse().find((m) => m.role === 'user')?.content;
   const imagine = await handleImagineRequest(typeof imagineText === 'string' ? imagineText : '');
   if (imagine) {
-    const text = imagine.imageUrl ? `![image](${imagine.imageUrl})` : (imagine.error || 'تعذّر إنشاء الصورة الآن.');
+    const text = imagine.imageUrl ? `![image](${imagine.imageUrl})` : (imagine.error || 'ØªØ¹Ø°Ù‘Ø± Ø¥Ù†Ø´Ø§Ø¡ Ø§Ù„ØµÙˆØ±Ø© Ø§Ù„Ø¢Ù†.');
     writeEvent(`data: ${JSON.stringify({ type: 'token', text })}\n\n`);
     writeEvent(`data: ${JSON.stringify({ type: 'done', fullText: text, toolCalls: [] })}\n\n`);
     return;
@@ -1114,7 +1122,7 @@ async function _handleChatStreamInternal(
   const hasImages = hasImageAttachments(req.attachments);
     const visionAvailable = supportsVision(prov, config.currentModel);
 
-    // ── Vision fallback: if images present but current provider not vision-capable ──
+    // â”€â”€ Vision fallback: if images present but current provider not vision-capable â”€â”€
     if (hasImages && !visionAvailable) {
       const visionTimer = Date.now();
       const imageCount = req.attachments?.filter(a => a.kind === 'image').length || 0;
@@ -1177,14 +1185,14 @@ async function _handleChatStreamInternal(
                 timeoutMs,
               );
               const duration = Date.now() - attemptStart;
-              console.log(LOG, `[req:${reqId}] ✅ Vision fallback succeeded with selectedProvider=${c.provider}, selectedModel=${c.model} in ${(duration / 1000).toFixed(1)}s`);
+              console.log(LOG, `[req:${reqId}] âœ… Vision fallback succeeded with selectedProvider=${c.provider}, selectedModel=${c.model} in ${(duration / 1000).toFixed(1)}s`);
               writeEvent(`data: ${JSON.stringify({ type: 'done', fullText: response.message, toolCalls: response.toolCalls, timing: { visionTotal: Date.now() - visionTimer }, provider: SOVEREIGN_PROVIDER_NAME, model: hysaModel.id })}\n\n`);
               return;
             } else {
               const result = await withTimeout(client.sendMessage(fbMessages, fbSysPrompt), timeoutMs);
               const duration = Date.now() - attemptStart;
               if (result.message) {
-                console.log(LOG, `[req:${reqId}] ✅ Vision fallback succeeded with selectedProvider=${c.provider}, selectedModel=${c.model} in ${(duration / 1000).toFixed(1)}s`);
+                console.log(LOG, `[req:${reqId}] âœ… Vision fallback succeeded with selectedProvider=${c.provider}, selectedModel=${c.model} in ${(duration / 1000).toFixed(1)}s`);
                 emitStreamToken(writeEvent, result.message);
                 writeEvent(`data: ${JSON.stringify({ type: 'done', fullText: result.message, toolCalls: result.toolCalls, timing: { visionTotal: Date.now() - visionTimer }, provider: SOVEREIGN_PROVIDER_NAME, model: hysaModel.id })}\n\n`);
                 return;
@@ -1205,12 +1213,12 @@ async function _handleChatStreamInternal(
             else if (errMsg.toLowerCase().includes('no active credentials') || errMsg.toLowerCase().includes('active credential')) reasonStr = 'no active credentials';
             else reasonStr = 'failed';
             failures.push({ label: c.label, reason: reasonStr, error: errMsg.slice(0, 200) });
-            console.log(LOG, `[req:${reqId}] ❌ Vision fallback failed: selectedProvider=${c.provider}, selectedModel=${c.model}, reason=${reasonStr}, error=${errMsg.slice(0, 200)} (${(duration / 1000).toFixed(1)}s)`);
+            console.log(LOG, `[req:${reqId}] âŒ Vision fallback failed: selectedProvider=${c.provider}, selectedModel=${c.model}, reason=${reasonStr}, error=${errMsg.slice(0, 200)} (${(duration / 1000).toFixed(1)}s)`);
           }
         }
       }
 
-      // All vision fallbacks failed — friendly message in user's language
+      // All vision fallbacks failed â€” friendly message in user's language
       const userLastMsg = req.messages.filter(m => m.role === 'user').pop()?.content || '';
       const lang = getResponseLanguage(userLastMsg);
       const errorText = getVisionFallbackErrorMessage(lang, failures, !!config.debug);
@@ -1282,7 +1290,7 @@ async function _handleChatStreamInternal(
     const streamLastUserRaw = req.messages.filter(m => m.role === 'user').pop()?.content || '';
     const streamLastContent = typeof streamLastUserRaw === 'string' ? streamLastUserRaw : '';
 
-    // ── Timing / task classification ─────────────────
+    // â”€â”€ Timing / task classification â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     activity.start('INTENT_DETECTED');
     const timer = new TimingTracker();
     timer.start('total');
@@ -1304,7 +1312,7 @@ async function _handleChatStreamInternal(
       console.log(`[ProjectMode] filesAvailable=${projectInfo.fileCount} treeLength=${projectInfo.tree.length}`);
     }
 
-    // ── Agentic plan for complex tasks ─────────────
+    // â”€â”€ Agentic plan for complex tasks â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     activity.start('THINKING_PLAN');
     const plan = generatePlan(streamLastContent, taskKind);
     activity.done('THINKING_PLAN');
@@ -1312,7 +1320,7 @@ async function _handleChatStreamInternal(
       writeEvent(`data: ${JSON.stringify({ type: 'plan', plan })}\n\n`);
     }
 
-    // ── Capability question detection ────────────────
+    // â”€â”€ Capability question detection â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     const capLastMsg = messages[messages.length - 1];
     const capContent = typeof capLastMsg?.content === 'string' ? capLastMsg.content : '';
     if (!isNagham && capContent && isCapabilityQuestion(capContent)) {
@@ -1325,7 +1333,7 @@ async function _handleChatStreamInternal(
     }
 
     // When the request is a casual greeting (English or Arabic), respond
-    // ── Cognitive pipeline dispatch (Pro / Ultra) ───
+    // â”€â”€ Cognitive pipeline dispatch (Pro / Ultra) â”€â”€â”€
     // Only explicit Pro/Ultra mode on a real coding/build task uses multi-step pipeline.
     // Simple chat/casual/general messages always take the fast single-pass path.
     const cognitiveMode = normalizeCognitiveMode(req.mode);
@@ -1365,7 +1373,7 @@ ${contextMap}
       return;
     }
 
-    // ── Web search detection (streaming path) ────────
+    // â”€â”€ Web search detection (streaming path) â”€â”€â”€â”€â”€â”€â”€â”€
     const streamSearchLastMsg = messages[messages.length - 1];
     const streamSearchContent = typeof streamSearchLastMsg?.content === 'string' ? streamSearchLastMsg.content : '';
     console.log(`[WebChat] incoming="${streamSearchContent}"`);
@@ -1385,7 +1393,7 @@ ${contextMap}
       if (!wsDiag.isReliable) {
         const hasArabic = /[\u0600-\u06FF]/.test(streamSearchContent);
         const configMsg = hasArabic
-          ? 'البحث في الإنترنت غير مضبوط بشكل موثوق. فعّل TAVILY_API_KEY أو SERPER_API_KEY أو BRAVE_API_KEY.'
+          ? 'Ø§Ù„Ø¨Ø­Ø« ÙÙŠ Ø§Ù„Ø¥Ù†ØªØ±Ù†Øª ØºÙŠØ± Ù…Ø¶Ø¨ÙˆØ· Ø¨Ø´ÙƒÙ„ Ù…ÙˆØ«ÙˆÙ‚. ÙØ¹Ù‘Ù„ TAVILY_API_KEY Ø£Ùˆ SERPER_API_KEY Ø£Ùˆ BRAVE_API_KEY.'
           : 'Web search is not reliably configured. To enable web search, set TAVILY_API_KEY, SERPER_API_KEY, or BRAVE_SEARCH_API_KEY.';
         console.log(`[WebSearch] SKIPPED: provider=${wsDiag.provider} no reliable API keys`);
         writeEvent(`data: ${JSON.stringify({ type: 'search_start', query: streamSearchQuery })}\n\n`);
@@ -1416,7 +1424,7 @@ ${contextMap}
         writeEvent(`data: ${JSON.stringify({ type: 'search_done', query: streamSearchQuery, resultCount: results.length, sources: streamSources })}\n\n`);
       } catch (err: unknown) {
         const errMsg = (err as Error).message;
-        console.log(`[WebSearch] FAILED: "${streamSearchQuery}" — ${errMsg}`);
+        console.log(`[WebSearch] FAILED: "${streamSearchQuery}" â€” ${errMsg}`);
         writeEvent(`data: ${JSON.stringify({ type: 'search_error', message: errMsg })}\n\n`);
       }
     } else {
@@ -1475,7 +1483,7 @@ ${contextMap}
       console.log(LOG, `[debug] Stream: task=${taskKind}, projectCtx=${useProjectCtx}`);
     }
 
-    // ── Project file injection ──────────────────────
+    // â”€â”€ Project file injection â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     timer.start('project_scan');
     const lastUserMsgRaw = visionMessages.filter(m => m.role === 'user').pop()?.content || '';
     const lastUserMsgStr = typeof lastUserMsgRaw === 'string' ? lastUserMsgRaw : '';
@@ -1508,7 +1516,7 @@ ${contextMap}
     }
     timer.stop('project_scan');
 
-    // ── Brain context injection (scored selection) ──
+    // â”€â”€ Brain context injection (scored selection) â”€â”€
     timer.start('context_select');
     if (!simpleMode && !isNagham) {
       try {
@@ -1525,7 +1533,7 @@ ${contextMap}
     }
     timer.stop('context_select');
 
-    // ── Timing log ──
+    // â”€â”€ Timing log â”€â”€
     timer.stop('total');
     const timingReport = timer.report() as Record<string, number> & { capability?: string; routing_mode?: string };
     timingReport.capability = supportsVision(prov, config.currentModel) || hasImageAttachments(req.attachments) ? 'vision' : 'text';
@@ -1534,7 +1542,7 @@ ${contextMap}
       console.log(LOG, `[timing] classification=${timingReport.classification}ms, project_scan=${timingReport.project_scan}ms, context_select=${timingReport.context_select}ms, total=${timingReport.total}ms`);
     }
 
-    // ── Hard validation: reject image payloads for text-only providers ──
+    // â”€â”€ Hard validation: reject image payloads for text-only providers â”€â”€
     assertNoImagePayload(messages as any, prov, config.currentModel);
 
     if (!isNagham) {
@@ -1553,12 +1561,12 @@ ${contextMap}
       }
     });
 
-    // ── Plan execution state tracking ──────────
+    // â”€â”€ Plan execution state tracking â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     let currentPlan = plan ? clonePlan(plan) : null;
     const filesTouched: string[] = [];
     let commandsRun = 0;
 
-    // ── Multi-Turn ReAct Agent Execution Loop (streaming) ──
+    // â”€â”€ Multi-Turn ReAct Agent Execution Loop (streaming) â”€â”€
     let steps = 0;
     let stepsWithoutProgress = 0;
     const maxSteps = MAX_AGENT_STEPS;
@@ -1572,10 +1580,9 @@ ${contextMap}
     let continuationModel: string | null = null;
 
     while (steps < maxSteps && response.toolCalls && response.toolCalls.length > 0) {
-      const yoloMode = typeof req.yoloMode === 'boolean' ? req.yoloMode : getYolo();
-      setYolo(yoloMode);
+      const yoloMode = resolveRequestYoloMode(req, (req as any)?.yoloMode);
 
-      // ── Agent Approval Flow for Mutating Tools: replace_block & write_file (Non-YOLO) ──
+      // â”€â”€ Agent Approval Flow for Mutating Tools: replace_block & write_file (Non-YOLO) â”€â”€
       const mutatingCall = response.toolCalls.find(tc => tc.type === 'replace_block' || tc.type === 'write_file');
       if (mutatingCall && !yoloMode) {
         steps++;
@@ -1763,7 +1770,7 @@ ${contextMap}
 
       writeEvent(`data: ${JSON.stringify({ type: 'tool_result', step: steps, total: autoTools.length, status: 'executing' })}\n\n`);
 
-      // ── Update plan state: mark inferred step running ──
+      // â”€â”€ Update plan state: mark inferred step running â”€â”€
       if (currentPlan) {
         for (const tc of autoTools) {
           const idx = inferStepFromToolCall(tc.type, tc.params, currentPlan);
@@ -1783,7 +1790,7 @@ ${contextMap}
       const { getActiveWorkspaceRoot } = await import('../workspace.js');
       const { results } = await executeToolCalls(autoTools, true, getActiveWorkspaceRoot());
 
-      // ── Update plan state: mark step done ──
+      // â”€â”€ Update plan state: mark step done â”€â”€
       if (currentPlan) {
         for (let i = 0; i < autoTools.length; i++) {
           const tc = autoTools[i];
@@ -1805,7 +1812,7 @@ ${contextMap}
 
       writeEvent(`data: ${JSON.stringify({ type: 'tool_result', step: steps, total: autoTools.length, status: 'done', results: formatToolResults(autoTools, results) })}\n\n`);
 
-      // Check if progress is being made — break if stuck in a loop
+      // Check if progress is being made â€” break if stuck in a loop
       if (!isMakingProgress(autoTools, results)) {
         stepsWithoutProgress++;
         if (stepsWithoutProgress >= 3) {
@@ -1888,7 +1895,7 @@ ${contextMap}
     let friendlyMsg: string;
     if (rawMsg.includes('All free providers')) {
       friendlyMsg = lang === 'arabic'
-        ? 'جميع المزودات المجانية مشغولة أو وصلت للحد المسموح حاليًا. جرّب بعد قليل أو استخدم مزود مدفوع.'
+        ? 'Ø¬Ù…ÙŠØ¹ Ø§Ù„Ù…Ø²ÙˆØ¯Ø§Øª Ø§Ù„Ù…Ø¬Ø§Ù†ÙŠØ© Ù…Ø´ØºÙˆÙ„Ø© Ø£Ùˆ ÙˆØµÙ„Øª Ù„Ù„Ø­Ø¯ Ø§Ù„Ù…Ø³Ù…ÙˆØ­ Ø­Ø§Ù„ÙŠÙ‹Ø§. Ø¬Ø±Ù‘Ø¨ Ø¨Ø¹Ø¯ Ù‚Ù„ÙŠÙ„ Ø£Ùˆ Ø§Ø³ØªØ®Ø¯Ù… Ù…Ø²ÙˆØ¯ Ù…Ø¯ÙÙˆØ¹.'
         : 'All free providers are currently busy or rate-limited. Try again shortly or configure a paid/stable provider.';
     } else if (rawMsg.includes('timed out') || rawMsg.includes('timeout') || rawMsg.includes('did not respond')) {
       const provLabel = PROVIDER_DEFAULTS[config.currentProvider]?.label || config.currentProvider;
@@ -1896,17 +1903,17 @@ ${contextMap}
       const fallbackUsed = fbEvents2.find(e => e.reason.includes('Switched to') || e.reason.includes('succeeded'));
       if (fallbackUsed) {
         friendlyMsg = lang === 'arabic'
-          ? `${provLabel} لم يستجب في الوقت المحدد. تم التبديل التلقائي إلى مزود آخر.`
+          ? `${provLabel} Ù„Ù… ÙŠØ³ØªØ¬Ø¨ ÙÙŠ Ø§Ù„ÙˆÙ‚Øª Ø§Ù„Ù…Ø­Ø¯Ø¯. ØªÙ… Ø§Ù„ØªØ¨Ø¯ÙŠÙ„ Ø§Ù„ØªÙ„Ù‚Ø§Ø¦ÙŠ Ø¥Ù„Ù‰ Ù…Ø²ÙˆØ¯ Ø¢Ø®Ø±.`
           : `${provLabel} timed out, continuing with fallback provider.`;
       } else {
         friendlyMsg = lang === 'arabic'
-          ? `${provLabel} لم يستجب في الوقت المحدد. جارٍ محاولة مزود بديل...`
+          ? `${provLabel} Ù„Ù… ÙŠØ³ØªØ¬Ø¨ ÙÙŠ Ø§Ù„ÙˆÙ‚Øª Ø§Ù„Ù…Ø­Ø¯Ø¯. Ø¬Ø§Ø±Ù Ù…Ø­Ø§ÙˆÙ„Ø© Ù…Ø²ÙˆØ¯ Ø¨Ø¯ÙŠÙ„...`
           : `${provLabel} timed out. Trying alternative provider...`;
       }
       // Append fallback event details
       const fbEvents3 = getFallbackEvents();
       if (fbEvents3.length > 0) {
-        const fallbackLines = fbEvents3.slice(-3).map(e => `  • ${e.reason}`).join('\n');
+        const fallbackLines = fbEvents3.slice(-3).map(e => `  â€¢ ${e.reason}`).join('\n');
         friendlyMsg += `\n\n${fallbackLines}`;
       }
     } else {
@@ -1914,7 +1921,7 @@ ${contextMap}
     }
 
     if (config?.debug && fbEvents.length > 0) {
-      const triedLines = fbEvents.map(e => `  • ${e.reason}`).join('\n');
+      const triedLines = fbEvents.map(e => `  â€¢ ${e.reason}`).join('\n');
       friendlyMsg += `\n\nTried:\n${triedLines}`;
     }
 
@@ -2032,7 +2039,7 @@ export async function executeToolCalls(toolCalls: { type: string; params: Record
     if (tc.type === 'read_file') {
       const fullPath = resolve(cwd, tc.params.filePath || '');
       if (!isWithinCwd(fullPath, cwd)) {
-        results.push('Error: Path traversal blocked — path is outside the working directory');
+        results.push('Error: Path traversal blocked â€” path is outside the working directory');
         continue;
       }
       const content = await import('../../files/reader.js').then(m => m.readFile(fullPath));
@@ -2078,7 +2085,7 @@ export async function executeToolCalls(toolCalls: { type: string; params: Record
       const cmd = tc.params.command || '';
       if (isDangerousCommand(cmd) || classifyCommand(cmd) === 'dangerous') {
         dangerous = true;
-        results.push('Blocked: dangerous command rejected by safety policy — Requires manual approval');
+        results.push('Blocked: dangerous command rejected by safety policy â€” Requires manual approval');
         continue;
       }
       if (!yolo) {
@@ -2110,7 +2117,7 @@ export async function executeToolCalls(toolCalls: { type: string; params: Record
       continue;
     }
 
-    // Non-auto tools (edit_file, etc.) — skip for YOLO loop, let client handle
+    // Non-auto tools (edit_file, etc.) â€” skip for YOLO loop, let client handle
     dangerous = true;
     results.push('Requires manual review');
   }
@@ -2191,7 +2198,7 @@ async function _handleChatInternal(req: ChatRequest): Promise<ChatResult> {
   const imagine = await handleImagineRequest(typeof imagineText === 'string' ? imagineText : '');
   if (imagine) {
     return {
-      message: imagine.imageUrl ? `![image](${imagine.imageUrl})` : (imagine.error || 'تعذّر إنشاء الصورة الآن.'),
+      message: imagine.imageUrl ? `![image](${imagine.imageUrl})` : (imagine.error || 'ØªØ¹Ø°Ù‘Ø± Ø¥Ù†Ø´Ø§Ø¡ Ø§Ù„ØµÙˆØ±Ø© Ø§Ù„Ø¢Ù†.'),
       toolCalls: [],
       ...(imagine.code ? { error: imagine.error } : {}),
     };
@@ -2244,7 +2251,7 @@ async function _handleChatInternal(req: ChatRequest): Promise<ChatResult> {
     const hasImages = hasImageAttachments(req.attachments);
     const visionAvailable = supportsVision(prov, config.currentModel);
 
-    // ── Vision fallback: if images present but current provider not vision-capable ──
+    // â”€â”€ Vision fallback: if images present but current provider not vision-capable â”€â”€
     if (hasImages && !visionAvailable) {
       const visionTimer = Date.now();
       const imageCount = req.attachments?.filter(a => a.kind === 'image').length || 0;
@@ -2301,7 +2308,7 @@ async function _handleChatInternal(req: ChatRequest): Promise<ChatResult> {
             const result = await withTimeout(client.sendMessage(fbMessages, fbSysPrompt), timeoutMs);
             const duration = Date.now() - attemptStart;
             if (result.message) {
-              console.log(LOG, `[req:${reqId}] ✅ Vision fallback succeeded with selectedProvider=${c.provider}, selectedModel=${c.model} in ${(duration / 1000).toFixed(1)}s`);
+              console.log(LOG, `[req:${reqId}] âœ… Vision fallback succeeded with selectedProvider=${c.provider}, selectedModel=${c.model} in ${(duration / 1000).toFixed(1)}s`);
               return {
                 message: result.message,
                 toolCalls: result.toolCalls,
@@ -2324,12 +2331,12 @@ async function _handleChatInternal(req: ChatRequest): Promise<ChatResult> {
             else if (errMsg.toLowerCase().includes('no active credentials') || errMsg.toLowerCase().includes('active credential')) reasonStr = 'no active credentials';
             else reasonStr = 'failed';
             failures.push({ label: c.label, reason: reasonStr, error: errMsg.slice(0, 200) });
-            console.log(LOG, `[req:${reqId}] ❌ Vision fallback failed: selectedProvider=${c.provider}, selectedModel=${c.model}, reason=${reasonStr}, error=${errMsg.slice(0, 200)} (${(duration / 1000).toFixed(1)}s)`);
+            console.log(LOG, `[req:${reqId}] âŒ Vision fallback failed: selectedProvider=${c.provider}, selectedModel=${c.model}, reason=${reasonStr}, error=${errMsg.slice(0, 200)} (${(duration / 1000).toFixed(1)}s)`);
           }
         }
       }
 
-      // All vision providers failed — friendly message in user's language
+      // All vision providers failed â€” friendly message in user's language
       const userLastMsg = req.messages.filter(m => m.role === 'user').pop()?.content || '';
       const lang = getResponseLanguage(userLastMsg);
       const msg = getVisionFallbackErrorMessage(lang, failures, !!config.debug);
@@ -2404,7 +2411,7 @@ async function _handleChatInternal(req: ChatRequest): Promise<ChatResult> {
       console.log(LOG, `[req:${reqId}] Sanitized ${imgStripped2} image part(s) for text-only model ${config.currentModel}`);
     }
 
-    // ── Timing / task classification ─────────────────
+    // â”€â”€ Timing / task classification â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     const timer = new TimingTracker();
     timer.start('total');
     timer.start('classification');
@@ -2425,10 +2432,10 @@ async function _handleChatInternal(req: ChatRequest): Promise<ChatResult> {
       console.log(`[ProjectMode] filesAvailable=${projectInfo.fileCount} treeLength=${projectInfo.tree.length}`);
     }
 
-    // ── Agentic plan for complex tasks ─────────────
+    // â”€â”€ Agentic plan for complex tasks â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     const plan = generatePlan(lastContent, taskKind);
 
-    // ── Capability question detection ────────────────
+    // â”€â”€ Capability question detection â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     const capLastMsg = messages[messages.length - 1];
     const capContent = typeof capLastMsg?.content === 'string' ? capLastMsg.content : '';
     if (!isNagham && capContent && isCapabilityQuestion(capContent)) {
@@ -2438,7 +2445,7 @@ async function _handleChatInternal(req: ChatRequest): Promise<ChatResult> {
       return { message: response, toolCalls: [] };
     }
 
-    // ── Per-query prompt mode resolution ────────────────
+    // â”€â”€ Per-query prompt mode resolution â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     const lastUserMsgRaw = visionMessages.filter(m => m.role === 'user').pop()?.content || '';
     const lastUserMsg = typeof lastUserMsgRaw === 'string' ? lastUserMsgRaw : '';
     const simpleMode = isSimpleQ;
@@ -2488,7 +2495,7 @@ async function _handleChatInternal(req: ChatRequest): Promise<ChatResult> {
       console.log(LOG, `[debug] Total estimated: ~${totalTokens} tokens`);
     }
 
-    // ── Web search detection ────────────────────────
+    // â”€â”€ Web search detection â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     const searchLastMsg = messages[messages.length - 1];
     const searchLastContent = typeof searchLastMsg?.content === 'string' ? searchLastMsg.content : '';
     const isExplicitSearchCmd = /^hysa\s+(?:search|websearch)\s+/i.test(searchLastContent);
@@ -2525,7 +2532,7 @@ async function _handleChatInternal(req: ChatRequest): Promise<ChatResult> {
       if (!wsDiag.isReliable) {
         const hasArabic = /[\u0600-\u06FF]/.test(searchLastContent);
         const configMsg = hasArabic
-          ? 'البحث في الإنترنت غير مضبوط بشكل موثوق. فعّل TAVILY_API_KEY أو SERPER_API_KEY أو BRAVE_SEARCH_API_KEY.'
+          ? 'Ø§Ù„Ø¨Ø­Ø« ÙÙŠ Ø§Ù„Ø¥Ù†ØªØ±Ù†Øª ØºÙŠØ± Ù…Ø¶Ø¨ÙˆØ· Ø¨Ø´ÙƒÙ„ Ù…ÙˆØ«ÙˆÙ‚. ÙØ¹Ù‘Ù„ TAVILY_API_KEY Ø£Ùˆ SERPER_API_KEY Ø£Ùˆ BRAVE_SEARCH_API_KEY.'
           : 'Web search is not reliably configured. To enable web search, set TAVILY_API_KEY, SERPER_API_KEY, or BRAVE_SEARCH_API_KEY.';
         console.log(`[WebSearch] SKIPPED: provider=${wsDiag.provider} no reliable API keys`);
         return { message: configMsg, toolCalls: [], searchQuery, searchResultCount: 0, searchError: 'Not configured' };
@@ -2551,14 +2558,14 @@ async function _handleChatInternal(req: ChatRequest): Promise<ChatResult> {
           console.log(`[WebSearch] injected results into model context=true`);
         } catch (err: unknown) {
           searchError = (err as Error).message;
-          console.log(`[WebSearch] FAILED: "${searchQuery}" — ${searchError}`);
+          console.log(`[WebSearch] FAILED: "${searchQuery}" â€” ${searchError}`);
         }
       }
     }
 
     // Auto entity web-search disabled: normal chat goes directly to model.
 
-    // ── Project file injection ──────────────────────
+    // â”€â”€ Project file injection â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     timer.start('project_scan');
     let fileInjection = '';
     if (!simpleMode && !searchQuery && useProjectCtx && (isProjectQuery || taskKind === 'project_scan' || taskKind === 'code_review' || taskKind === 'debugging' || taskKind === 'code_edit' || taskKind === 'coding_qa')) {
@@ -2591,7 +2598,7 @@ async function _handleChatInternal(req: ChatRequest): Promise<ChatResult> {
     }
     timer.stop('project_scan');
 
-    // ── Brain context injection (scored selection) ──
+    // â”€â”€ Brain context injection (scored selection) â”€â”€
     timer.start('context_select');
     if (!isSimpleQ && !searchQuery && !isNagham) {
       try {
@@ -2613,7 +2620,7 @@ async function _handleChatInternal(req: ChatRequest): Promise<ChatResult> {
     }
     timer.stop('context_select');
 
-    // ── Timing log ──
+    // â”€â”€ Timing log â”€â”€
     timer.stop('total');
     const timingReport = timer.report() as Record<string, number> & { capability?: string; routing_mode?: string };
     timingReport.capability = isModelVisionCapable(config.currentModel) || hasImageAttachments(req.attachments) ? 'vision' : 'text';
@@ -2639,7 +2646,7 @@ async function _handleChatInternal(req: ChatRequest): Promise<ChatResult> {
     let response = await client.sendMessage(messages as any, perQueryPrompt);
     console.log(LOG, 'Provider response received successfully');
 
-    // ── YOLO tool continuation loop ──────────────
+    // â”€â”€ YOLO tool continuation loop â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     let steps = 0;
     let stepsWithoutProgress = 0;
     const toolMaxSteps = getMaxToolSteps(taskKind);
@@ -2669,7 +2676,7 @@ async function _handleChatInternal(req: ChatRequest): Promise<ChatResult> {
         console.log(LOG, `[req:${reqId}] YOLO tool loop step ${steps}/${toolMaxSteps}: ${autoTools.length} tools`);
       }
 
-      // ── Update plan state: mark inferred step running ──
+      // â”€â”€ Update plan state: mark inferred step running â”€â”€
       if (currentPlan) {
         for (const tc of autoTools) {
           const idx = inferStepFromToolCall(tc.type, tc.params, currentPlan);
@@ -2688,7 +2695,7 @@ async function _handleChatInternal(req: ChatRequest): Promise<ChatResult> {
       const { getActiveWorkspaceRoot } = await import('../workspace.js');
       const { results } = await executeToolCalls(autoTools, true, getActiveWorkspaceRoot());
 
-      // ── Update plan state: mark step done ──
+      // â”€â”€ Update plan state: mark step done â”€â”€
       if (currentPlan) {
         for (let i = 0; i < autoTools.length; i++) {
           const tc = autoTools[i];
@@ -2707,7 +2714,7 @@ async function _handleChatInternal(req: ChatRequest): Promise<ChatResult> {
         : `Tool results:\n${formatToolResults(autoTools, results)}`;
       currentMessages.push({ role: 'assistant' as const, content: feedText });
 
-      // Check if progress is being made — break if stuck in a loop
+      // Check if progress is being made â€” break if stuck in a loop
       if (!isMakingProgress(autoTools, results)) {
         stepsWithoutProgress++;
         if (stepsWithoutProgress >= 3) {
@@ -2777,7 +2784,7 @@ async function _handleChatInternal(req: ChatRequest): Promise<ChatResult> {
     let friendlyMsg: string;
     if (allFailedRaw) {
       if (lang === 'arabic') {
-        friendlyMsg = 'جميع المزودات المجانية مشغولة أو وصلت للحد المسموح حاليًا. جرّب بعد قليل أو استخدم مزود مدفوع.';
+        friendlyMsg = 'Ø¬Ù…ÙŠØ¹ Ø§Ù„Ù…Ø²ÙˆØ¯Ø§Øª Ø§Ù„Ù…Ø¬Ø§Ù†ÙŠØ© Ù…Ø´ØºÙˆÙ„Ø© Ø£Ùˆ ÙˆØµÙ„Øª Ù„Ù„Ø­Ø¯ Ø§Ù„Ù…Ø³Ù…ÙˆØ­ Ø­Ø§Ù„ÙŠÙ‹Ø§. Ø¬Ø±Ù‘Ø¨ Ø¨Ø¹Ø¯ Ù‚Ù„ÙŠÙ„ Ø£Ùˆ Ø§Ø³ØªØ®Ø¯Ù… Ù…Ø²ÙˆØ¯ Ù…Ø¯ÙÙˆØ¹.';
       } else {
         friendlyMsg = 'All free providers are currently busy or rate-limited. Try again shortly or configure a paid/stable provider.';
       }
@@ -2786,7 +2793,7 @@ async function _handleChatInternal(req: ChatRequest): Promise<ChatResult> {
     }
 
     if (config.debug && fbEvents.length > 0) {
-      const triedLines = fbEvents.map(e => `  • ${e.reason}`).join('\n');
+      const triedLines = fbEvents.map(e => `  â€¢ ${e.reason}`).join('\n');
       friendlyMsg += `\n\nTried:\n${triedLines}`;
     }
 
@@ -2800,7 +2807,7 @@ async function _handleChatInternal(req: ChatRequest): Promise<ChatResult> {
   }
 }
 
-// ── Exported for testing ──────────────────────────────
+// â”€â”€ Exported for testing â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 export { getVisionFallbackCandidates, getVisionFallbackErrorMessage, sanitizeMessagesForTextModel, VISION_FALLBACK_ORDER };
 

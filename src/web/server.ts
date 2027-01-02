@@ -1,6 +1,6 @@
 import express from 'express';
 import { dirname, join, basename } from 'node:path';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync, openSync, readSync, closeSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 // Read package.json for version info
@@ -101,6 +101,7 @@ export async function startWebServer(port = 8787, host?: string): Promise<void> 
     '/api/chat/fix-error',
     '/api/workspace',
     '/api/git',
+    '/api/agent',
   ];
   app.use(LOCAL_ONLY_PATHS, createLocalOnlyGuard());
   app.use(['/api/run', '/api/yolo'], createLocalOnlyGuard({ requireKey: true }));
@@ -147,7 +148,6 @@ export async function startWebServer(port = 8787, host?: string): Promise<void> 
     const logFile = join(process.cwd(), 'logs', 'hysa-out.log');
     if (!existsSync(logFile)) return res.json({ ok: true, lines: [], file: logFile, totalLines: 0, truncated: false });
     try {
-      const { statSync, openSync, readSync, closeSync } = require('node:fs');
       const st = statSync(logFile);
       if (st.size === 0) return res.json({ ok: true, lines: [], file: logFile, totalLines: 0, truncated: false });
       const avgBytesPerLine = 120;
